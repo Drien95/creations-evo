@@ -1,0 +1,7 @@
+"UnlitGeneric"
+{
+ "$basetexture" "models/evo/iker_em/loup"
+ "$model" "1"
+ "$translucent" "1"
+ "$vertexalpha" "0"
+}
