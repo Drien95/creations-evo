@@ -17,13 +17,13 @@
 
 ## Contenu côté joueurs (FastDL, sans collection Workshop)
 
-1. Sur le serveur web du FastDL, copier les dossiers `materials/`, `models/`, `sound/` et `data_static/` des **deux**
-   addons, à la racine, en gardant l'arborescence (les deux `materials/` et `sound/` se fusionnent).
-2. Facultatif : compresser chaque fichier en `.bz2` sur le FastDL, pour un téléchargement plus court.
+1. Copier **le contenu du dossier `fastdl/`** à la racine du serveur web FastDL. Tout y est déjà en `.bz2`,
+   la seule compression que le FastDL du jeu sait lire.
+2. Les addons restent installés sur le serveur de jeu (étape « Installer ») avec leurs fichiers non compressés.
 3. Les scripts Lua n'ont rien à faire sur le FastDL : le serveur les envoie lui-même.
 
-Les addons déclarent déjà chaque fichier (`resource.AddSingleFile`). Les données de `data_static/` sont toutes en
-`.dat`, seule extension que le téléchargement direct envoie sur les versions actuelles.
+Les addons déclarent déjà chaque fichier (`resource.AddSingleFile`). Les données de `data_static/` sont en `.dat`,
+seule extension que le téléchargement direct envoie sur les versions actuelles.
 **Non vérifié** : le téléchargement réel depuis votre serveur. Premier contrôle : un joueur qui n'a jamais eu le
 paquet se connecte et doit voir le croc, les arbres, le loup, et entendre les voix.
 

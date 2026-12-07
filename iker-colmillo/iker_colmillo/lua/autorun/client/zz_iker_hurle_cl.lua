@@ -82,8 +82,7 @@ end
 -- le croc découpé en morceaux : chaque triangle va au germe le plus proche
 local eclats
 local function decouper()
-	local d = util.JSONToTable(file.Read(file.Exists("iker_croc_g5.txt", "DATA") and "iker_croc_g5.txt" or "data_static/iker/iker_croc_g5.txt.dat",
-		file.Exists("iker_croc_g5.txt", "DATA") and "DATA" or "GAME") or "", true)
+	local d = util.JSONToTable(IKER_TEXTE and IKER_TEXTE("iker_croc_g5.txt") or "", true)
 	if not d then print("[iker_hurle] croc absent") return {} end
 	local pos, uv, col, n = d.pos, d.uv, d.col, d.n
 	local centres, bas, haut = {}, math.huge, -math.huge
@@ -317,7 +316,7 @@ hook.Add("Think", "iker_hurle", function()
 	end
 	voulu = true
 	local depart = RealTime()
-	sound.PlayFile("sound/iker/hurle.wav", "noplay noblock", function(canal, _, err)
+	sound.PlayFile("sound/iker/hurle.mp3", "noplay noblock", function(canal, _, err)
 		if not IsValid(canal) then print("[iker_hurle] son illisible : " .. tostring(err)) return end
 		if not voulu then canal:Stop() return end
 		piste = canal

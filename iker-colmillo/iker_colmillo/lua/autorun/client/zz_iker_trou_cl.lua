@@ -297,7 +297,7 @@ local function jouer(nom, instant)
 	end
 	voulu[nom] = true
 	local depart = RealTime()
-	sound.PlayFile("sound/iker/" .. nom .. ".wav", "noplay noblock", function(canal, code, err)
+	sound.PlayFile("sound/iker/" .. nom .. ".mp3", "noplay noblock", function(canal, code, err)
 		if not IsValid(canal) then print("[iker_trou] son illisible : " .. nom .. " " .. tostring(err)) return end
 		if not voulu[nom] then canal:Stop() return end
 		pistes[nom] = canal

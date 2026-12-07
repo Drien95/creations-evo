@@ -50,7 +50,7 @@ local function reveiller()
 end
 
 -- pas de voix : le texte à l'écran, et un murmure d'esprit heureux tant qu'il est là
-local MURMURE = "sound/iker_em/murmure.wav"
+local MURMURE = "sound/iker_em/murmure.mp3"
 local function dire(e)
 	e.dite, e.duree = CurTime(), TOTAL / LETTRES_PAR_S
 	sound.PlayFile(MURMURE, "noplay noblock", function(canal)

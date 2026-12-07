@@ -163,7 +163,7 @@ return function(G)
 
 	-- fin de l'introduction : le hurlement, la rafale venue du fond qui éteint les peintures une à une et projette
 	-- le joueur vers l'entrée, le noir, puis le retour là où le genjutsu l'a pris
-	local HURLE, VENT, NOIR = "iker/hurle.wav", "ambient/wind/windgust.wav", 3.0 -- NOIR : s avant l'écran noir
+	local HURLE, VENT, NOIR = "iker/hurle.mp3", "ambient/wind/windgust.wav", 3.0 -- NOIR : s avant l'écran noir
 	local rejet_fin = 0
 	en_rejet = function() return CurTime() < rejet_fin end
 

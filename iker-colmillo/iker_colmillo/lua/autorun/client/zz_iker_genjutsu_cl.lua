@@ -445,7 +445,7 @@ hook.Add("Think", "iker_genjutsu_son", function()
 	arreter()
 	joue = debut
 	local pour = debut
-	sound.PlayFile("sound/iker/genjutsu.wav", "noplay noblock", function(canal, _, err)
+	sound.PlayFile("sound/iker/genjutsu.mp3", "noplay noblock", function(canal, _, err)
 		if not IsValid(canal) then print("[iker_genjutsu] son illisible : " .. tostring(err)) return end
 		if joue ~= pour then canal:Stop() return end
 		piste = canal

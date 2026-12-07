@@ -21,9 +21,19 @@ local function donnee(nom)
 	-- tout en .dat : le téléchargement direct (FastDL) n'envoie que ça depuis data_static (garrysmod-issues 7152)
 	return "data_static/iker/" .. nom .. ".dat", "GAME"
 end
+-- les textes du paquet voyagent compressés (compo/livrer.py) ; chez l'auteur, data/ les a en clair
+local function texte_de(nom)
+	local chemin, ou = donnee(nom)
+	local brut = file.Read(chemin, ou)
+	if brut and ou == "GAME" then brut = util.Decompress(brut) end
+	return brut
+end
+IKER_TEXTE = texte_de
 local function image_de(nom)
 	lus[nom] = true
 	if not paquet_force:GetBool() and file.Exists(nom, "DATA") then return "../data/" .. nom end
+	local jpg = "iker/" .. (nom:gsub("%.png$", ".jpg"))
+	if file.Exists("materials/" .. jpg, "GAME") then return jpg end
 	return "iker/" .. nom
 end
 concommand.Add("iker_fichiers", function()
@@ -46,7 +56,7 @@ local function materiau(nom, prefixe)
 end
 
 local function lire(nom)
-	local texte = file.Read(donnee("iker_pierre10_" .. nom .. ".txt"))
+	local texte = texte_de("iker_pierre10_" .. nom .. ".txt")
 	return texte and util.JSONToTable(texte, true)
 end
 
@@ -273,7 +283,7 @@ end
 local function dessiner_sol(centre)
 	if not sol_actif then return end
 	if not sol_maillage then
-		local texte = file.Read(donnee("iker_sol3.txt"))
+		local texte = texte_de("iker_sol3.txt")
 		local d = texte and util.JSONToTable(texte, true)
 		if not d then error("données du sol absentes") end
 		local z = util.TraceLine({ start = centre + Vector(0, 0, 300), endpos = centre - Vector(0, 0, 3000), mask = MASK_SOLID_BRUSHONLY }).HitPos.z
@@ -473,7 +483,7 @@ end
 local function lire_decor(nom)
 	local brut = decompresser(nom .. ".lzm")
 	if not brut then
-		local texte = file.Read(donnee(nom .. ".txt"))
+		local texte = texte_de(nom .. ".txt")
 		return texte and util.JSONToTable(texte, true)
 	end
 	local octet = string.byte
@@ -545,17 +555,17 @@ local function modele(nom)
 	if modeles[nom] then return modeles[nom] end
 	local m
 	if nom == "croc" then
-		local d = util.JSONToTable(file.Read(donnee("iker_croc_g5.txt")) or "", true)
+		local d = util.JSONToTable(texte_de("iker_croc_g5.txt") or "", true)
 		if not d then error("croc absent") end
 		m = { m = construire(nom, d), mat = materiau("g5", "iker_croc_"), detail = couche(d, 230) }
 	elseif nom:sub(1, 2) == "f_" then
-		local d = util.JSONToTable(file.Read(donnee("iker_falaise2_" .. nom:sub(3) .. ".txt")) or "", true)
+		local d = util.JSONToTable(texte_de("iker_falaise2_" .. nom:sub(3) .. ".txt") or "", true)
 		if not d then error("module de falaise absent : " .. nom) end
 		m = { m = construire(nom, d), mat = materiau(nom:sub(3), "iker_falaise2_"), detail = couche(d, 150) }
 		m.mat:SetVector("$color2", Vector(0.74, 0.70, 0.70) * NUIT)   -- parois plus sombres que le sol
 	elseif nom:sub(1, 1) == "a" and #nom == 2 then
 		local cle = nom:upper()
-		local d = util.JSONToTable(file.Read(donnee("iker_arbre_" .. nom .. ".txt")) or "", true)
+		local d = util.JSONToTable(texte_de("iker_arbre_" .. nom .. ".txt") or "", true)
 		if not d then error("arbre absent : " .. nom) end
 		m = { m = construire(cle, d), mat = materiau(cle) }
 		m.mat:SetVector("$color2", Vector(1.06, 1.08, 1.12) * NUIT)   -- arbres blancs du Hueco
@@ -1252,7 +1262,7 @@ do
 
 	local function charger()
 		if anim then return anim end
-		local texte = file.Read(donnee("iker_loup_anim.txt"))
+		local texte = texte_de("iker_loup_anim.txt")
 		if not texte then print("[iker_course] iker_loup_anim.txt absent") return end
 		local d, debut = util.JSONToTable(texte, true), SysTime()
 		anim, place = {}, d.arret
@@ -1511,7 +1521,7 @@ do
 	end
 
 	local function charger()
-		local meta = file.Read(donnee("iker_cine_meta.txt"))
+		local meta = texte_de("iker_cine_meta.txt")
 		local compresse = decompresser("iker_cine.lzm", respirer)
 		local fichier = compresse and lecteur(compresse) or file.Open("iker_cine.dat", "rb", "DATA")
 		if not meta or not fichier then print("[iker_cinematique] iker_cine.lzm ou iker_cine_meta.txt absent") return false end
@@ -1987,7 +1997,7 @@ end)
 local crocg, crocg_cache = false, nil
 local function dessiner_croc_geant(centre)
 	if not crocg_cache then
-		local texte = file.Read(donnee("iker_croc_g5.txt"))
+		local texte = texte_de("iker_croc_g5.txt")
 		local d = texte and util.JSONToTable(texte, true)
 		if not d then error("données du croc absentes") end
 		local z = util.TraceLine({ start = centre + Vector(0, 0, 300), endpos = centre - Vector(0, 0, 3000), mask = MASK_SOLID_BRUSHONLY }).HitPos.z

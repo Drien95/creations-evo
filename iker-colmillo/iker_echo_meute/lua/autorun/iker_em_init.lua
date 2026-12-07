@@ -14,7 +14,7 @@ if SERVER then
 		resource.AddFile("materials/iker_em/" .. n .. ".vmt")
 	end
 	resource.AddFile("materials/iker_em/aura_colmillo2.png")
-	for _, n in ipairs({ "pas1", "pas2", "pas3", "vent", "murmure" }) do resource.AddFile("sound/iker_em/" .. n .. ".wav") end
+	for _, n in ipairs({ "pas1.wav", "pas2.wav", "pas3.wav", "vent.wav", "murmure.mp3" }) do resource.AddFile("sound/iker_em/" .. n) end
 end
 
 -- le terrain est celui du build : lecture seule des données de iker_colmillo
