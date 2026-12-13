@@ -1,0 +1,8 @@
+"UnlitGeneric"
+{
+	"$basetexture" "sceau4/nuages"
+	"$model" "1"
+	"$nocull" "1"
+	"$translucent" "1"
+	"$vertexalpha" "0"
+}

@@ -1,0 +1,8 @@
+"UnlitGeneric"
+{
+	"$basetexture" "sceau4/vision_2"
+	"$model" "1"
+	"$nocull" "1"
+	"$additive" "1"
+	"$vertexcolor" "1"
+}
