@@ -1,0 +1,8 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4/inscription_silhouette"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+	"$bumpmap" "sceau4/inscription_silhouette_n"
+}

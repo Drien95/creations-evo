@@ -1,0 +1,7 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4/enduit"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+}

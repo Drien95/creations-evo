@@ -1,0 +1,8 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4/releve_bronze"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+	"$bumpmap" "sceau4/releve_bronze_n"
+}

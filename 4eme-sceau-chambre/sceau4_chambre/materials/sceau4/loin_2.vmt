@@ -1,0 +1,6 @@
+"UnlitGeneric"
+{
+	"$basetexture" "sceau4/loin_2"
+	"$model" "1"
+	"$nocull" "1"
+}

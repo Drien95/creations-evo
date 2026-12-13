@@ -1,0 +1,6 @@
+"UnlitGeneric"
+{
+	"$basetexture" "sceau4/ciel_strie"
+	"$model" "1"
+	"$nocull" "1"
+}

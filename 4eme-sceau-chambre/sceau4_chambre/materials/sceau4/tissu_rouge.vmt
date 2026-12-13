@@ -1,0 +1,8 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4/tissu_rouge"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+	"$alphatest" "1"
+}
