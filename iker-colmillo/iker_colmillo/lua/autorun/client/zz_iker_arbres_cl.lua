@@ -31,6 +31,9 @@ end
 IKER_TEXTE = texte_de
 local function image_de(nom)
 	lus[nom] = true
+	-- texture précompilée (VTF) : rien à décoder. Un JPG ou PNG chargé à l'exécution gèle l'image (1,2 s pour le croc)
+	local cuite = "iker/" .. (nom:gsub("%.png$", ""))
+	if file.Exists("materials/" .. cuite .. ".vtf", "GAME") then return cuite end
 	if not paquet_force:GetBool() and file.Exists(nom, "DATA") then return "../data/" .. nom end
 	local jpg = "iker/" .. (nom:gsub("%.png$", ".jpg"))
 	if file.Exists("materials/" .. jpg, "GAME") then return jpg end
@@ -55,9 +58,10 @@ local function materiau(nom, prefixe)
 	return m
 end
 
+local json   -- décodeur, défini après respirer()
 local function lire(nom)
 	local texte = texte_de("iker_pierre10_" .. nom .. ".txt")
-	return texte and util.JSONToTable(texte, true)
+	return json(texte)
 end
 
 -- CHARGEMENT ÉTALÉ : le décor se prépare dans une coroutine, quelques millisecondes par image (sinon tout se
@@ -68,6 +72,93 @@ CHARGE.budget = CreateClientConVar("iker_budget", "4", true, false, "ms par imag
 function CHARGE.en_fond() return CHARGE.tache ~= nil and coroutine.running() == CHARGE.tache end
 local function respirer()
 	if CHARGE.en_fond() and SysTime() > CHARGE.limite then coroutine.yield() end
+end
+
+-- gros JSON pendant la préparation : décodé ici en rendant la main (util.JSONToTable d'un bloc gelait 0,5 s).
+-- Mêmes conversions que util.JSONToTable : les clés numériques deviennent des nombres. Données de l'addon seulement.
+do
+	local find, sub, match = string.find, string.sub, string.match
+	local ECHAPPES = { n = "\n", t = "\t", r = "\r", b = "\b", f = "\f" }
+	local MOTS = { ["true"] = true, ["false"] = false, null = nil }
+	local PROFONDEUR = 32
+	local function decoder(texte)
+		local i, lus = 1, 0
+		local function suivant()
+			i = find(texte, "[^ \t\r\n,:]", i) or #texte + 1
+			return sub(texte, i, i)
+		end
+		local function chaine()
+			local bouts = {}
+			i = i + 1
+			while true do
+				local j = find(texte, '["\\]', i)
+				if not j then error("JSON : chaîne non fermée") end
+				bouts[#bouts + 1] = sub(texte, i, j - 1)
+				if sub(texte, j, j) == '"' then i = j + 1 return table.concat(bouts) end
+				local c = sub(texte, j + 1, j + 1)
+				if c == "u" then
+					bouts[#bouts + 1] = utf8.char(tonumber(sub(texte, j + 2, j + 5), 16))
+					i = j + 6
+				else
+					bouts[#bouts + 1] = ECHAPPES[c] or c
+					i = j + 2
+				end
+			end
+		end
+		-- tableau de nombres seuls (l'essentiel du volume) : lu d'une traite, sans récursion
+		local function nombres(fin)
+			local liste, n = {}, 0
+			for mot in string.gmatch(sub(texte, i, fin - 1), "[^, \t\r\n]+") do
+				n = n + 1
+				liste[n] = tonumber(mot)
+				if n % 1000 == 0 then respirer() end
+			end
+			i = fin + 1
+			return liste
+		end
+		local function valeur(niveau)
+			if niveau > PROFONDEUR then error("JSON : trop profond") end
+			lus = lus + 1
+			if lus % 200 == 0 then respirer() end
+			local c = suivant()
+			if c == '"' then return chaine() end
+			if c == "{" then
+				local objet = {}
+				i = i + 1
+				while suivant() == '"' do
+					local cle = chaine()
+					suivant()
+					objet[tonumber(cle) or cle] = valeur(niveau + 1)
+				end
+				i = i + 1
+				return objet
+			end
+			if c == "[" then
+				i = i + 1
+				local fin, autre = find(texte, "]", i, true), find(texte, '[%[{"tfn]', i)
+				if fin and (not autre or autre > fin) then return nombres(fin) end
+				local liste, n = {}, 0
+				while suivant() ~= "]" and i <= #texte do
+					n = n + 1
+					liste[n] = valeur(niveau + 1)
+				end
+				i = i + 1
+				return liste
+			end
+			local mot = match(texte, "^[%w%.%+%-]+", i)
+			if not mot then error("JSON : valeur illisible en " .. i) end
+			i = i + #mot
+			local nombre = tonumber(mot)
+			if nombre then return nombre end
+			return MOTS[mot]
+		end
+		return valeur(1)
+	end
+	function json(texte)
+		if not texte then return end
+		if CHARGE.en_fond() and #texte > 60000 then return decoder(texte) end
+		return util.JSONToTable(texte, true)
+	end
 end
 
 -- un IMesh Source porte au plus 65 535 sommets : on découpe en morceaux de 21 000 triangles
@@ -101,7 +192,7 @@ local function cle(i, j, k) return (i + 512) + (j + 512) * 1024 + (k + 512) * 10
 function MANGA.champ(pos, n, taille, terrain)
 	local nx, ny, nz, signe = {}, {}, {}, 0
 	for t = 0, n - 1 do
-		if t % 250 == 249 then respirer() end
+		if t % 100 == 99 then respirer() end
 		local i = t * 9
 		local ax, ay, az = pos[i + 1], pos[i + 2], pos[i + 3]
 		local ux, uy, uz = pos[i + 4] - ax, pos[i + 5] - ay, pos[i + 6] - az
@@ -176,7 +267,7 @@ end
 function MANGA.lisser(pos, col, n)
 	local somme, de = {}, {}
 	for s = 0, n * 3 - 1 do
-		if s % 500 == 499 then respirer() end
+		if s % 200 == 199 then respirer() end
 		local k = math.floor(pos[s * 3 + 1] + 0.5) .. ":" .. math.floor(pos[s * 3 + 2] + 0.5) .. ":" .. math.floor(pos[s * 3 + 3] + 0.5)
 		local c = somme[k] or { 0, 0, 0, 0 }
 		c[1], c[2], c[3], c[4] = c[1] + col[s * 3 + 1], c[2] + col[s * 3 + 2], c[3] + col[s * 3 + 3], c[4] + 1
@@ -366,7 +457,7 @@ end
 local function cases(d)
 	local pos, par, liste = d.pos, {}, {}
 	for t = 0, d.n - 1 do
-		if t % 500 == 499 then respirer() end
+		if t % 200 == 199 then respirer() end
 		local i = t * 9
 		local cle = math.floor((pos[i + 1] + pos[i + 4] + pos[i + 7]) / 3 / CASE) * 1000
 			+ math.floor((pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3 / CASE)
@@ -503,13 +594,13 @@ local function lire_decor(nom)
 	local brut = decompresser(nom .. ".lzm")
 	if not brut then
 		local texte = texte_de(nom .. ".txt")
-		return texte and util.JSONToTable(texte, true)
+		return json(texte)
 	end
 	local octet = string.byte
 	local a, b, c, e = octet(brut, 1, 4)
 	local taille = a + b * 256 + c * 65536 + e * 16777216
 	respirer()
-	local d = util.JSONToTable(string.sub(brut, 5, 4 + taille), true)
+	local d = json(string.sub(brut, 5, 4 + taille))
 	respirer()
 	local function ouvrir(x)
 		for cle, v in pairs(x) do
@@ -521,7 +612,7 @@ local function lire_decor(nom)
 					for i = 1, n do
 						local bas, haut = octet(brut, place + i * 2 - 1, place + i * 2)
 						local u = bas + haut * 256
-						if i % 2000 == 0 then respirer() end
+						if i % 1000 == 0 then respirer() end
 						liste[i] = (u > 32767 and u - 65536 or u) / echelle
 					end
 					x[cle] = liste
@@ -578,17 +669,17 @@ local function modele(nom)
 	if modeles[nom] then return modeles[nom] end
 	local m
 	if nom == "croc" then
-		local d = util.JSONToTable(texte_de("iker_croc_g5.txt") or "", true)
+		local d = json(texte_de("iker_croc_g5.txt"))
 		if not d then error("croc absent") end
 		m = { m = construire(nom, d), mat = materiau("g5", "iker_croc_"), detail = couche(d, 230) }
 	elseif nom:sub(1, 2) == "f_" then
-		local d = util.JSONToTable(texte_de("iker_falaise2_" .. nom:sub(3) .. ".txt") or "", true)
+		local d = json(texte_de("iker_falaise2_" .. nom:sub(3) .. ".txt"))
 		if not d then error("module de falaise absent : " .. nom) end
 		m = { m = construire(nom, d), mat = materiau(nom:sub(3), "iker_falaise2_"), detail = couche(d, 150) }
 		m.mat:SetVector("$color2", Vector(0.74, 0.70, 0.70) * NUIT)   -- parois plus sombres que le sol
 	elseif nom:sub(1, 1) == "a" and #nom == 2 then
 		local cle = nom:upper()
-		local d = util.JSONToTable(texte_de("iker_arbre_" .. nom .. ".txt") or "", true)
+		local d = json(texte_de("iker_arbre_" .. nom .. ".txt"))
 		if not d then error("arbre absent : " .. nom) end
 		m = { m = construire(cle, d), mat = materiau(cle) }
 		m.mat:SetVector("$color2", Vector(1.06, 1.08, 1.12) * NUIT)   -- arbres blancs du Hueco
@@ -707,7 +798,9 @@ local function avancer()
 		return finir()
 	end
 	CHARGE.images = CHARGE.images + 1
-	if CHARGE.images > 1 then CHARGE.pire = math.max(CHARGE.pire, RealFrameTime() * 1000) end
+	local maintenant = SysTime()
+	if CHARGE.dernier then CHARGE.pire = math.max(CHARGE.pire, (maintenant - CHARGE.dernier) * 1000) end
+	CHARGE.dernier = maintenant
 	local t = SysTime()
 	CHARGE.limite = t + CHARGE.budget:GetFloat() / 1000
 	local ok, err = coroutine.resume(CHARGE.tache, CHARGE.cible)
@@ -732,6 +825,7 @@ function CHARGE.demander(centre)
 	if CHARGE.tache and CHARGE.cible:DistToSqr(centre) < 1 then return end
 	CHARGE.cible, CHARGE.tache = centre, coroutine.create(preparer)
 	CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche, CHARGE.pct = SysTime(), 0, 0, 0, 0
+		CHARGE.dernier = nil
 	noter("le décor se prépare, sans bloquer le jeu")
 	hook.Add("Think", "iker_charge", avancer)
 	hook.Add("HUDPaint", "iker_charge", annoncer)
