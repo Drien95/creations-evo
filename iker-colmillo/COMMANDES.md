@@ -8,8 +8,9 @@ En haut du panneau, une phrase dit quoi faire ; le bouton à presser est en vert
 
 | Ordre | Commande | Effet |
 |---|---|---|
-| 1 | coller `dupe.txt` | pose le repère |
-| 2 | `iker_solide` | rend le décor solide (compter 25 s) |
+| 1 | coller `dupe.txt` | pose le repère ; chaque joueur voit « Décor d'Iker : x % » en bas, puis le décor apparaît |
+| 2 | attendre la fin de ce compteur | le décor se prépare par petits morceaux, sans geler le jeu |
+| 2 bis | `iker_solide` | rend le décor solide (compter 25 s, progression en console) |
 | 3 | `iker_cible <SteamID d'Iker>` | seul Iker vit le genjutsu et la grotte |
 | 4 | `iker_scene 2` | scène finale : la grotte reprend au chapitre 7 |
 | 5 | `iker_lancer` | genjutsu sur Iker, où qu'il soit, puis la grotte (20 s) |
