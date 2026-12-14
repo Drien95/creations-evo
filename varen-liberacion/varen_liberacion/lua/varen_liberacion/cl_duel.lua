@@ -6,7 +6,7 @@
 --   3 Varen à terre, la rapière sur lui   4 le geste, la rapière rendue
 -- Console (chacun chez soi) : varen_duel_cam <0|1>   varen_duel_diag
 
-local VERSION = "v1"
+local VERSION = "v2"
 -- le trait (1,1 s), la lune (3,2 s), le face-à-face (2,9 s), les yeux de chacun (2 x 1,2 s)
 local OUVERTURE = 9.6
 local CYCLE = 16
@@ -344,24 +344,38 @@ local function frapper(force, sansLames)
 	end
 end
 -- ---------- le désarmement : SON arme (son modèle) s'envole, tourne, retombe et reste au sol ----------
--- ce qu'il tient vraiment : son cosmétique en main, sinon son arme
-local function objetTenu(p)
-	local objet = VarenCosmetiques and VarenCosmetiques.enMain(p)
-	if IsValid(objet) then return objet, objet:GetModel() end
-	local arme = p:GetActiveWeapon()
-	if not IsValid(arme) then return nil end
-	return arme, (arme.WorldModel ~= "" and arme.WorldModel) or arme:GetModel()
-end
+-- ce qu'il tient vraiment, en candidats dans l'ordre : son cosmétique en main, les pièces dessinées par son arme, puis le
+-- modèle que l'arme déclare. Chaque candidat doit avoir une forme de lame (sinon : l'épée de remplacement du râtelier).
+-- Vu sur EVO le 06/12 et le 14/12 : beaucoup d'épées de serveur déclarent un bouche-trou (un cube) et dessinent la vraie
+-- lame à part ; copier le modèle déclaré faisait voler un cube.
 local function osDeMain(e)
 	for i = 0, (e:GetBoneCount() or 1) - 1 do
 		if string.find(e:GetBoneName(i) or "", "R_Hand", 1, true) then return i end
 	end
 	return 0
 end
--- une copie du même modèle, et la matrice qui la pose exactement là où est l'original (bonemerge compris : on lit
--- l'os de l'objet, pas ses angles) ; rend aussi son centre et son plus grand axe, pris pour la lame
-local function copier(source, chemin)
-	if not chemin or chemin == "" or not util.IsValidModel(chemin) then return nil end
+-- une lame : un axe bien plus long que les deux autres (un cube, une plaque ou une boule ne passent pas)
+local function formeDeLame(taille)
+	local t = { math.abs(taille.x), math.abs(taille.y), math.abs(taille.z) }
+	table.sort(t, function(a, b) return a > b end)
+	return t[1] >= 18 and t[2] <= t[1] * 0.4
+end
+-- la copie, sa matrice de départ (là où est l'original), son centre et l'axe de la lame ; nil si ce n'est pas une lame
+local function mesurer(copie, depart, echelle)
+	local mini, maxi = copie:GetModelBounds()
+	mini, maxi = mini * echelle, maxi * echelle
+	local taille = maxi - mini
+	if not formeDeLame(taille) then copie:Remove() return nil end
+	local axe = Vector(1, 0, 0)
+	if taille.y > taille.x and taille.y >= taille.z then axe = Vector(0, 1, 0)
+	elseif taille.z > taille.x and taille.z > taille.y then axe = Vector(0, 0, 1) end
+	local centreLocal = (mini + maxi) / 2
+	local lame = depart * (centreLocal + axe) - depart * centreLocal
+	lame:Normalize()
+	return copie, depart, depart * centreLocal, lame
+end
+local function nouvelleCopie(chemin)
+	if not isstring(chemin) or chemin == "" or not (util.IsValidModel(chemin) or file.Exists(chemin, "GAME")) then return nil end
 	local copie = ClientsideModel(chemin, RENDERGROUP_OPAQUE)
 	if not IsValid(copie) then return nil end
 	copie:SetNoDraw(true)
@@ -369,6 +383,13 @@ local function copier(source, chemin)
 	copie:SetPos(vector_origin)
 	copie:SetAngles(angle_zero)
 	copie:SetupBones()
+	return copie
+end
+-- une copie du même modèle, et la matrice qui la pose exactement là où est l'original (bonemerge compris : on lit
+-- l'os de l'objet, pas ses angles)
+local function copier(source, chemin)
+	local copie = nouvelleCopie(chemin)
+	if not copie then return nil end
 	source:SetupBones()
 	local i = osDeMain(source)
 	local j = copie:LookupBone(source:GetBoneName(i) or "") or 0
@@ -380,15 +401,51 @@ local function copier(source, chemin)
 		depart:SetTranslation(source:GetPos())
 		depart:SetAngles(source:GetAngles())
 	end
-	local mini, maxi = copie:GetModelBounds()
-	local taille = maxi - mini
-	local axe = Vector(1, 0, 0)
-	if taille.y > taille.x and taille.y >= taille.z then axe = Vector(0, 1, 0)
-	elseif taille.z > taille.x and taille.z > taille.y then axe = Vector(0, 0, 1) end
-	local centreLocal = (mini + maxi) / 2
-	local lame = depart * (centreLocal + axe) - depart * centreLocal
-	lame:Normalize()
-	return copie, depart, depart * centreLocal, lame
+	return mesurer(copie, depart, 1)
+end
+-- les pièces que l'arme dessine elle-même (armes du « SWEP Construction Kit » : table WElements, chaque pièce a son
+-- modelEnt posé à la dernière image) : la plus longue, copiée à sa place, avec sa taille, sa peau et sa matière
+local function copierPieces(arme)
+	local liste = istable(arme.WElements) and arme.WElements or nil
+	if not liste then return nil end
+	local choix, long = nil, 0
+	for _, v in pairs(liste) do
+		local e = istable(v) and v.modelEnt
+		if IsValid(e) and v.type == "Model" then
+			local echelle = isvector(v.size) and v.size or Vector(1, 1, 1)
+			local mini, maxi = e:GetModelBounds()
+			local l = ((maxi - mini) * echelle):Length()
+			if l > long then choix, long = v, l end
+		end
+	end
+	if not choix then return nil end
+	local copie = nouvelleCopie(choix.modelEnt:GetModel())
+	if not copie then return nil end
+	local echelle = isvector(choix.size) and choix.size or Vector(1, 1, 1)
+	if echelle ~= Vector(1, 1, 1) then
+		local m = Matrix()
+		m:Scale(echelle)
+		copie:EnableMatrix("RenderMultiply", m)
+	end
+	copie:SetSkin(choix.modelEnt:GetSkin() or 0)
+	if isstring(choix.material) and choix.material ~= "" then copie:SetMaterial(choix.material) end
+	local depart = Matrix()
+	depart:SetTranslation(choix.modelEnt:GetPos())
+	depart:SetAngles(choix.modelEnt:GetAngles())
+	return mesurer(copie, depart, echelle)
+end
+-- le premier candidat qui a une forme de lame : copie, départ, centre, lame (ou rien)
+local function copierTenu(p)
+	local objet = VarenCosmetiques and VarenCosmetiques.enMain(p)
+	if IsValid(objet) then
+		local c, d, ce, l = copier(objet, objet:GetModel())
+		if c then return c, d, ce, l end
+	end
+	local arme = p:GetActiveWeapon()
+	if not IsValid(arme) then return nil end
+	local c, d, ce, l = copierPieces(arme)
+	if c then return c, d, ce, l end
+	return copier(arme, (arme.WorldModel ~= "" and arme.WorldModel) or arme:GetModel())
 end
 
 local function desarmer(age)
@@ -399,9 +456,8 @@ local function desarmer(age)
 	local flanc = arriere:Cross(scene.haut)
 	local chute = scene.posV + arriere * 92 + flanc * 38
 	chute.z = scene.posV.z - 3
-	local source, chemin = objetTenu(p)
-	local modele, depart, centre, lame = nil, nil, nil, nil
-	if source then modele, depart, centre, lame = copier(source, chemin) end
+	local ok, modele, depart, centre, lame = pcall(copierTenu, p)
+	if not ok then modele, depart, centre, lame = nil, nil, nil, nil end
 	D.envol = { t = CurTime() - age, de = centre or main, a = chute, modele = modele, depart = depart, centre = centre,
 		lame = lame, pose = age > 2 }
 end
@@ -1096,6 +1152,12 @@ concommand.Add("varen_duel_diag", function()
 		local coude = VarenDuelOs.coude(D.mj)
 		local centre = VarenDuelOs.poing(D.mj)
 		print(string.format("[varen_duel] MJ : coude dans le torse %.1f u, poing relevé : %s", coude, tostring(centre ~= nil)))
+	end
+	for _, q in ipairs({ { "Varen", D.varen }, { "MJ", D.mj } }) do
+		if IsValid(q[2]) and VarenDuelOs.etat then print("[varen_duel] " .. q[1] .. " : " .. VarenDuelOs.etat(q[2])) end
+	end
+	for _, nom in ipairs({ "CalcMainActivity", "UpdateAnimation", "PrePlayerDraw" }) do
+		print("[varen_duel] hooks " .. nom .. " : " .. table.concat(table.GetKeys(hook.GetTable()[nom] or {}), ", "))
 	end
 	print("[varen_duel] écarts aux appuis (u) : " .. table.concat(ecarts, ", ") .. " ; épée envolée : " .. tostring(D.envol ~= nil) .. (D.envol and (D.envol.modele and " (son modèle)" or " (épée de remplacement)") or ""))
 end)
