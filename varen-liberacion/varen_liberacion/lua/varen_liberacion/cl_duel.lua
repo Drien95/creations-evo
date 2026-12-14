@@ -375,7 +375,7 @@ local function mesurer(copie, depart, echelle)
 	return copie, depart, depart * centreLocal, lame
 end
 local function nouvelleCopie(chemin)
-	if not isstring(chemin) or chemin == "" or not util.IsValidModel(chemin) then return nil end
+	if not isstring(chemin) or chemin == "" or not (util.IsValidModel(chemin) or file.Exists(chemin, "GAME")) then return nil end
 	local copie = ClientsideModel(chemin, RENDERGROUP_OPAQUE)
 	if not IsValid(copie) then return nil end
 	copie:SetNoDraw(true)
