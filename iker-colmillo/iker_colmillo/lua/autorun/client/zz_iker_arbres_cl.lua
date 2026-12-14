@@ -69,7 +69,10 @@ end
 -- est dépensé ; hors de cette coroutine elle ne fait rien. JAMAIS entre mesh.Begin et mesh.End.
 local CHARGE = { tache = nil, limite = 0, lot = 2000 }
 CHARGE.budget = CreateClientConVar("iker_budget", "8", true, false, "ms par image pour préparer le décor", 1, 20)
-function CHARGE.en_fond() return CHARGE.tache ~= nil and coroutine.running() == CHARGE.tache end
+function CHARGE.en_fond()
+	local co = coroutine.running()
+	return co ~= nil and (co == CHARGE.tache or co == CHARGE.extra)
+end
 local function respirer()
 	if CHARGE.en_fond() and SysTime() > CHARGE.limite then coroutine.yield() end
 end
@@ -877,8 +880,31 @@ local function avancer()
 		noter(string.format("décor prêt en %.1f s (%d images), pire image %.0f ms, plus longue tranche %.0f ms",
 			SysTime() - CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche))
 		finir()
+		CHARGE.scenes()
 	end
 end
+
+-- le décor monté, ce que les scènes construiraient à leur lancement se prépare en fond (gels de 1 à 3 s sinon)
+function CHARGE.scenes()
+	if CHARGE.chauffees or CHARGE.extra then return end
+	local function pause() coroutine.yield() end
+	CHARGE.extra = coroutine.create(function()
+		if IKER_GENJUTSU_CHARGER then IKER_GENJUTSU_CHARGER() pause() end
+		if IKER_HURLE_CHARGER then IKER_HURLE_CHARGER(respirer) pause() end
+		if CHARGE.course then CHARGE.course() end
+	end)
+	hook.Add("Think", "iker_charge_scenes", function()
+		CHARGE.limite = SysTime() + CHARGE.budget:GetFloat() / 1000
+		local ok, err = coroutine.resume(CHARGE.extra)
+		if not ok then noter("préchauffage des scènes arrêté : " .. tostring(err)) end
+		if not ok or coroutine.status(CHARGE.extra) == "dead" then
+			hook.Remove("Think", "iker_charge_scenes")
+			CHARGE.extra, CHARGE.chauffees = nil, ok
+			if ok then noter("scènes prêtes") end
+		end
+	end)
+end
+IKER_JSON = function(texte) return json(texte) end
 
 function CHARGE.demander(centre)
 	if CHARGE.tache and CHARGE.cible:DistToSqr(centre) < 1 then return end
@@ -1509,10 +1535,10 @@ do
 		if anim then return anim end
 		local texte = texte_de("iker_loup_anim.txt")
 		if not texte then print("[iker_course] iker_loup_anim.txt absent") return end
-		local d, debut = util.JSONToTable(texte, true), SysTime()
-		anim, place = {}, d.arret
+		local d, debut = json(texte), SysTime()
+		local poses_lues = {}                                -- publiées une fois complètes
 		for k, p in ipairs(d.poses) do
-			anim[k] = morceaux(d.n, function(t)
+			poses_lues[k] = morceaux(d.n, function(t)
 				for i = t * 3 + 1, t * 3 + 3 do
 					local v = (d.idx[i] - 1) * 3
 					mesh.Position(Vector(p[v + 1], p[v + 2], p[v + 3]))
@@ -1521,9 +1547,12 @@ do
 				end
 			end)
 		end
+		anim, place = poses_lues, d.arret
 		print(string.format("[iker_course] %d poses de %d triangles en %.1f s", #anim, d.n, SysTime() - debut))
 		return anim
 	end
+
+	CHARGE.course = charger
 
 	course_dedans = function()
 		local v, c = donnees_vie()

@@ -68,6 +68,7 @@ local function materiaux()
 		{ ["$basetexture"] = "vgui/white", ["$additive"] = 1, ["$translucent"] = 1, ["$nocull"] = 1 })
 	return true
 end
+IKER_GENJUTSU_CHARGER = materiaux          -- préchauffage, une fois le décor monté
 
 -- stencil : marque les pixels dont la géométrie est à l'intérieur d'une sphère (volume, « z fail »)
 local function volume(o, r, ref_op)
