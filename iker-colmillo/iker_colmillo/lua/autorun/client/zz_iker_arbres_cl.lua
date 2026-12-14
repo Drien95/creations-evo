@@ -31,6 +31,9 @@ end
 IKER_TEXTE = texte_de
 local function image_de(nom)
 	lus[nom] = true
+	-- texture précompilée (VTF) : rien à décoder. Un JPG ou PNG chargé à l'exécution gèle l'image (1,2 s pour le croc)
+	local cuite = "iker/" .. (nom:gsub("%.png$", ""))
+	if file.Exists("materials/" .. cuite .. ".vtf", "GAME") then return cuite end
 	if not paquet_force:GetBool() and file.Exists(nom, "DATA") then return "../data/" .. nom end
 	local jpg = "iker/" .. (nom:gsub("%.png$", ".jpg"))
 	if file.Exists("materials/" .. jpg, "GAME") then return jpg end
@@ -55,9 +58,124 @@ local function materiau(nom, prefixe)
 	return m
 end
 
+local json   -- décodeur, défini après respirer()
 local function lire(nom)
 	local texte = texte_de("iker_pierre10_" .. nom .. ".txt")
-	return texte and util.JSONToTable(texte, true)
+	return json(texte)
+end
+
+-- CHARGEMENT ÉTALÉ : le décor se prépare dans une coroutine, quelques millisecondes par image (sinon tout se
+-- construisait dans la même image et le jeu gelait au collage). respirer() rend la main quand le budget de l'image
+-- est dépensé ; hors de cette coroutine elle ne fait rien. JAMAIS entre mesh.Begin et mesh.End.
+local CHARGE = { tache = nil, limite = 0, lot = 2000 }
+CHARGE.budget = CreateClientConVar("iker_budget", "8", true, false, "ms par image pour préparer le décor", 1, 20)
+function CHARGE.en_fond()
+	local co = coroutine.running()
+	return co ~= nil and (co == CHARGE.tache or co == CHARGE.extra)
+end
+local function respirer()
+	if CHARGE.en_fond() and SysTime() > CHARGE.limite then coroutine.yield() end
+end
+-- le décor apparaît morceau par morceau : chaque maillage neuf passe une fois par la carte graphique (hors de vue)
+-- dès sa construction, sinon tout partirait au premier regard et le jeu gèlerait
+CHARGE.chauffe = {}
+function CHARGE.chauffer(m, mat)
+	if CHARGE.en_fond() then CHARGE.chauffe[#CHARGE.chauffe + 1] = { m = m, mat = mat } end
+end
+-- apparition comme un collage AdvDupe2 : un morceau visible à la fois, même quand la construction va plus vite
+CHARGE.apparition = CreateClientConVar("iker_apparition", "15", true, false, "ms entre deux morceaux du décor", 0, 200)
+CHARGE.montre, CHARGE.prochain = false, 0
+function CHARGE.morceau()
+	if not (CHARGE.en_fond() and CHARGE.montre) then return end
+	while SysTime() < CHARGE.prochain do coroutine.yield() end
+	CHARGE.prochain = SysTime() + CHARGE.apparition:GetFloat() / 1000
+end
+
+-- gros JSON pendant la préparation : décodé ici en rendant la main (util.JSONToTable d'un bloc gelait 0,5 s).
+-- Mêmes conversions que util.JSONToTable : les clés numériques deviennent des nombres. Données de l'addon seulement.
+do
+	local find, sub, match = string.find, string.sub, string.match
+	local ECHAPPES = { n = "\n", t = "\t", r = "\r", b = "\b", f = "\f" }
+	local MOTS = { ["true"] = true, ["false"] = false, null = nil }
+	local PROFONDEUR = 32
+	local function decoder(texte)
+		local i, lus = 1, 0
+		local function suivant()
+			i = find(texte, "[^ \t\r\n,:]", i) or #texte + 1
+			return sub(texte, i, i)
+		end
+		local function chaine()
+			local bouts = {}
+			i = i + 1
+			while true do
+				local j = find(texte, '["\\]', i)
+				if not j then error("JSON : chaîne non fermée") end
+				bouts[#bouts + 1] = sub(texte, i, j - 1)
+				if sub(texte, j, j) == '"' then i = j + 1 return table.concat(bouts) end
+				local c = sub(texte, j + 1, j + 1)
+				if c == "u" then
+					bouts[#bouts + 1] = utf8.char(tonumber(sub(texte, j + 2, j + 5), 16))
+					i = j + 6
+				else
+					bouts[#bouts + 1] = ECHAPPES[c] or c
+					i = j + 2
+				end
+			end
+		end
+		-- tableau de nombres seuls (l'essentiel du volume) : lu d'une traite, sans récursion
+		local function nombres(fin)
+			local liste, n = {}, 0
+			for mot in string.gmatch(sub(texte, i, fin - 1), "[^, \t\r\n]+") do
+				n = n + 1
+				liste[n] = tonumber(mot)
+				if n % 1000 == 0 then respirer() end
+			end
+			i = fin + 1
+			return liste
+		end
+		local function valeur(niveau)
+			if niveau > PROFONDEUR then error("JSON : trop profond") end
+			lus = lus + 1
+			if lus % 200 == 0 then respirer() end
+			local c = suivant()
+			if c == '"' then return chaine() end
+			if c == "{" then
+				local objet = {}
+				i = i + 1
+				while suivant() == '"' do
+					local cle = chaine()
+					suivant()
+					objet[tonumber(cle) or cle] = valeur(niveau + 1)
+				end
+				i = i + 1
+				return objet
+			end
+			if c == "[" then
+				i = i + 1
+				local fin, autre = find(texte, "]", i, true), find(texte, '[%[{"tfn]', i)
+				if fin and (not autre or autre > fin) then return nombres(fin) end
+				local liste, n = {}, 0
+				while suivant() ~= "]" and i <= #texte do
+					n = n + 1
+					liste[n] = valeur(niveau + 1)
+				end
+				i = i + 1
+				return liste
+			end
+			local mot = match(texte, "^[%w%.%+%-]+", i)
+			if not mot then error("JSON : valeur illisible en " .. i) end
+			i = i + #mot
+			local nombre = tonumber(mot)
+			if nombre then return nombre end
+			return MOTS[mot]
+		end
+		return valeur(1)
+	end
+	function json(texte)
+		if not texte then return end
+		if CHARGE.en_fond() and #texte > 60000 then return decoder(texte) end
+		return util.JSONToTable(texte, true)
+	end
 end
 
 -- un IMesh Source porte au plus 65 535 sommets : on découpe en morceaux de 21 000 triangles
@@ -68,13 +186,16 @@ function Paquets:Draw() for _, m in ipairs(self) do m:Draw() end end
 function Paquets:Destroy() for _, m in ipairs(self) do m:Destroy() end end
 local function morceaux(n, sommets)
 	local liste = setmetatable({}, Paquets)
-	for debut = 0, n - 1, MAX_TRIS do
-		local fin = math.min(debut + MAX_TRIS, n) - 1
+	local lot = CHARGE.en_fond() and CHARGE.lot or MAX_TRIS
+	for debut = 0, n - 1, lot do
+		local fin = math.min(debut + lot, n) - 1
 		local m = Mesh()
 		mesh.Begin(m, MATERIAL_TRIANGLES, fin - debut + 1)
 		for t = debut, fin do sommets(t) end
 		mesh.End()
 		liste[#liste + 1] = m
+		CHARGE.chauffer(m)
+		respirer()
 	end
 	return liste
 end
@@ -89,6 +210,7 @@ local function cle(i, j, k) return (i + 512) + (j + 512) * 1024 + (k + 512) * 10
 function MANGA.champ(pos, n, taille, terrain)
 	local nx, ny, nz, signe = {}, {}, {}, 0
 	for t = 0, n - 1 do
+		if t % 100 == 99 then respirer() end
 		local i = t * 9
 		local ax, ay, az = pos[i + 1], pos[i + 2], pos[i + 3]
 		local ux, uy, uz = pos[i + 4] - ax, pos[i + 5] - ay, pos[i + 6] - az
@@ -123,6 +245,7 @@ end
 function MANGA.axe(pos, n, tranche)
 	local somme = {}
 	for s = 0, n * 3 - 1 do
+		if s % 1000 == 999 then respirer() end
 		local p = MANGA.sommet(pos, s)
 		local k = math.floor(p.z / tranche + 0.5)
 		local c = somme[k] or { 0, 0, 0 }
@@ -162,6 +285,7 @@ end
 function MANGA.lisser(pos, col, n)
 	local somme, de = {}, {}
 	for s = 0, n * 3 - 1 do
+		if s % 200 == 199 then respirer() end
 		local k = math.floor(pos[s * 3 + 1] + 0.5) .. ":" .. math.floor(pos[s * 3 + 2] + 0.5) .. ":" .. math.floor(pos[s * 3 + 3] + 0.5)
 		local c = somme[k] or { 0, 0, 0, 0 }
 		c[1], c[2], c[3], c[4] = c[1] + col[s * 3 + 1], c[2] + col[s * 3 + 2], c[3] + col[s * 3 + 3], c[4] + 1
@@ -195,6 +319,7 @@ local function construire(nom, d)
 	local lisse = roche and MANGA.lisser(pos, col, d.n)
 	local pied, tete = math.huge, -math.huge
 	for s = 0, d.n * 3 - 1 do
+		if s % 2000 == 1999 then respirer() end
 		local z = pos[s * 3 + 3]
 		pied, tete = math.min(pied, z), math.max(tete, z)
 	end
@@ -350,6 +475,7 @@ end
 local function cases(d)
 	local pos, par, liste = d.pos, {}, {}
 	for t = 0, d.n - 1 do
+		if t % 200 == 199 then respirer() end
 		local i = t * 9
 		local cle = math.floor((pos[i + 1] + pos[i + 4] + pos[i + 7]) / 3 / CASE) * 1000
 			+ math.floor((pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3 / CASE)
@@ -370,11 +496,12 @@ local function cases(d)
 		c.centre = (c.mini + c.maxi) / 2
 		c.rayon = c.mini:Distance(c.maxi) / 2
 	end
+	table.sort(liste, function(a, b) return a.centre:Length2DSqr() < b.centre:Length2DSqr() end)
 	return liste
 end
-local function paquet(d, tuile, gain)
+local function paquet(liste, mat, d, tuile, gain)
 	gain = gain or 1
-	local liste, pos, col, LOT = {}, d.pos, d.col, 8000
+	local pos, col, LOT = d.pos, d.col, CHARGE.en_fond() and CHARGE.lot or 8000
 	for _, case in ipairs(cases(d)) do
 	for debut = 1, #case.tris, LOT do
 		local n = math.min(LOT, #case.tris - debut + 1)
@@ -408,9 +535,11 @@ local function paquet(d, tuile, gain)
 		end
 		mesh.End()
 		liste[#liste + 1] = { m = m, centre = case.centre, rayon = case.rayon }
+		CHARGE.chauffer(m, mat)
+		CHARGE.morceau()
+		respirer()
 	end
 	end
-	return liste
 end
 local matvoile
 local function mat_voile()
@@ -432,8 +561,8 @@ local function mat_sable()
 	matsable:SetVector("$color2", NUIT)
 	return matsable
 end
-local function paquet_voile(d, tuile, gain)
-	local liste, pos, col, a, LOT = {}, d.pos, d.col, d.a, 8000
+local function paquet_voile(liste, mat, d, tuile, gain)
+	local pos, col, a, LOT = d.pos, d.col, d.a, CHARGE.en_fond() and CHARGE.lot or 8000
 	for _, case in ipairs(cases(d)) do
 	for debut = 1, #case.tris, LOT do
 		local n = math.min(LOT, #case.tris - debut + 1)
@@ -460,9 +589,11 @@ local function paquet_voile(d, tuile, gain)
 		end
 		mesh.End()
 		liste[#liste + 1] = { m = m, centre = case.centre, rayon = case.rayon }
+		CHARGE.chauffer(m, mat)
+		CHARGE.morceau()
+		respirer()
 	end
 	end
-	return liste
 end
 -- données compressées (compo/comprime.py) : blocs [u32 longueur][LZMA]. nil si absentes ou illisibles
 local function decompresser(nom, souffler)
@@ -474,7 +605,7 @@ local function decompresser(nom, souffler)
 		local texte = util.Decompress(fichier:Read(fichier:ReadULong()) or "")
 		if not texte or texte == "" then fichier:Close() print("[iker] " .. nom .. " illisible") return end
 		morceaux_lus[#morceaux_lus + 1] = texte
-		if souffler then souffler() end
+		;(souffler or respirer)()
 	end
 	fichier:Close()
 	return table.concat(morceaux_lus)
@@ -484,12 +615,14 @@ local function lire_decor(nom)
 	local brut = decompresser(nom .. ".lzm")
 	if not brut then
 		local texte = texte_de(nom .. ".txt")
-		return texte and util.JSONToTable(texte, true)
+		return json(texte)
 	end
 	local octet = string.byte
 	local a, b, c, e = octet(brut, 1, 4)
 	local taille = a + b * 256 + c * 65536 + e * 16777216
-	local d = util.JSONToTable(string.sub(brut, 5, 4 + taille), true)
+	respirer()
+	local d = json(string.sub(brut, 5, 4 + taille))
+	respirer()
 	local function ouvrir(x)
 		for cle, v in pairs(x) do
 			if type(v) == "table" then
@@ -500,6 +633,7 @@ local function lire_decor(nom)
 					for i = 1, n do
 						local bas, haut = octet(brut, place + i * 2 - 1, place + i * 2)
 						local u = bas + haut * 256
+						if i % 1000 == 0 then respirer() end
 						liste[i] = (u > 32767 and u - 65536 or u) / echelle
 					end
 					x[cle] = liste
@@ -515,6 +649,7 @@ end
 -- le croissant peint dans le ciel est retiré (le loup du ciel prend sa place) : ses triangles sont réduits à un point
 local function sans_croissant(d)
 	for t = 0, d.n - 1 do
+		if t % 2000 == 1999 then respirer() end
 		if d.col[t * 9 + 1] > 200 then
 			for k = 0, 8 do d.pos[t * 9 + k + 1] = 0 end
 		end
@@ -530,9 +665,31 @@ local function charger_compo(centre)
 	matrice:SetTranslation(origine)
 	local demi, bas, haut, demi_y = d.boite[1], d.boite[2], d.boite[3], d.boite[4]
 	print(string.format("[iker_compo] %d + %d + %d triangles", d.monde.n, d.geants.n, d.ciel.n))
-	return { sable = paquet_voile(d.sable, 520, 1), voile = paquet_voile(d.voile, 640, 2.3), monde = paquet(d.monde, 768, 2.5), roche = paquet(d.roche, 640, 2.3), pieces = d.pieces, geants = paquet(d.geants), vie = d.vie, ciel = paquet(sans_croissant(d.ciel)), dehors = { monde = paquet(d.dehors.monde, 768, 2.5), voile = paquet_voile(d.dehors.voile, 640, 2.3), sable = paquet_voile(d.dehors.sable, 520, 1) }, matrice = matrice, origine = origine,
+	local c = { sable = {}, voile = {}, monde = {}, roche = {}, geants = {}, ciel = {},
+		dehors = { monde = {}, voile = {}, sable = {} }, pieces = d.pieces, vie = d.vie, matrice = matrice, origine = origine,
 		mins = origine + Vector(-demi, -demi_y, bas), maxs = origine + Vector(demi, demi_y, haut),
 		brut = { d.monde, d.voile, d.sable, d.roche } }
+	local function proche(q) return q.p[1] * q.p[1] + q.p[2] * q.p[2] end
+	local ordre = {}                                     -- pièces dans l'ordre d'apparition, sans changer leur liste
+	for _, q in ipairs(c.pieces) do ordre[#ordre + 1] = q end
+	table.sort(ordre, function(a, b) return proche(a) < proche(b) end)
+	-- ordre d'apparition : le sol, la roche, le sable, puis les pièces ; le lointain en dernier
+	for _, q in ipairs(c.pieces) do q.pret = nil end
+	local function remplir(mats, piece)
+		CHARGE.montre = true
+		paquet(c.monde, mats.sol, d.monde, 768, 2.5)
+		paquet(c.roche, mats.roche, d.roche, 640, 2.3)
+		paquet_voile(c.sable, mats.sable, d.sable, 520, 1)
+		paquet_voile(c.voile, mats.voile, d.voile, 640, 2.3)
+		for _, q in ipairs(ordre) do piece(q) end
+		CHARGE.montre = false                            -- le lointain, hors de la boîte, sans attendre
+		paquet(c.geants, nil, d.geants)
+		paquet(c.dehors.monde, mats.sol, d.dehors.monde, 768, 2.5)
+		paquet_voile(c.dehors.voile, mats.voile, d.dehors.voile, 640, 2.3)
+		paquet_voile(c.dehors.sable, mats.sable, d.dehors.sable, 520, 1)
+		paquet(c.ciel, nil, sans_croissant(d.ciel))
+	end
+	return c, remplir
 end
 -- origine : position du repère de la liste ; sans elle (le ciel), tout est dessiné
 local function dessiner_liste(liste, origine)
@@ -555,17 +712,17 @@ local function modele(nom)
 	if modeles[nom] then return modeles[nom] end
 	local m
 	if nom == "croc" then
-		local d = util.JSONToTable(texte_de("iker_croc_g5.txt") or "", true)
+		local d = json(texte_de("iker_croc_g5.txt"))
 		if not d then error("croc absent") end
 		m = { m = construire(nom, d), mat = materiau("g5", "iker_croc_"), detail = couche(d, 230) }
 	elseif nom:sub(1, 2) == "f_" then
-		local d = util.JSONToTable(texte_de("iker_falaise2_" .. nom:sub(3) .. ".txt") or "", true)
+		local d = json(texte_de("iker_falaise2_" .. nom:sub(3) .. ".txt"))
 		if not d then error("module de falaise absent : " .. nom) end
 		m = { m = construire(nom, d), mat = materiau(nom:sub(3), "iker_falaise2_"), detail = couche(d, 150) }
 		m.mat:SetVector("$color2", Vector(0.74, 0.70, 0.70) * NUIT)   -- parois plus sombres que le sol
 	elseif nom:sub(1, 1) == "a" and #nom == 2 then
 		local cle = nom:upper()
-		local d = util.JSONToTable(texte_de("iker_arbre_" .. nom .. ".txt") or "", true)
+		local d = json(texte_de("iker_arbre_" .. nom .. ".txt"))
 		if not d then error("arbre absent : " .. nom) end
 		m = { m = construire(cle, d), mat = materiau(cle) }
 		m.mat:SetVector("$color2", Vector(1.06, 1.08, 1.12) * NUIT)   -- arbres blancs du Hueco
@@ -591,7 +748,9 @@ local function dessiner_pieces(c, geants, base)
 	local oeil = EyePos()
 	for _, q in ipairs(c.pieces) do
 		if not geants or q.g == 1 then
-			local e = modele(q.m)
+			local e                                       -- pendant la préparation : pièce par pièce
+			if CHARGE.tache then e = q.pret and modeles[q.m] else e = modeles[q.m] or modele(q.m) end
+			if e then
 			if q.de ~= c then q.de, q.mat, q.monde = c, poser_piece(c, q), c.origine + Vector(q.p[1], q.p[2], q.p[3]) end
 			local place = IKER_TROU_PIECE and IKER_TROU_PIECE(c, q, q.mat)          -- le trou noir arrache, lointain compris
 			if place == nil then place = q.mat end
@@ -616,6 +775,7 @@ local function dessiner_pieces(c, geants, base)
 				render.OverrideBlend(false)
 			end
 			cam.PopModelMatrix()
+			end
 			end
 		end
 	end
@@ -648,6 +808,114 @@ local function mat_sol()
 	matsol = matsol or materiau("", "iker_sol4")
 	return matsol
 end
+do
+-- prépare tout le décor AVANT de le montrer : composition, matériaux, puis chaque pièce une fois
+local function preparer(centre)
+	local c, remplir = charger_compo(centre)
+	respirer()
+	local mats = {}
+	for nom, f in pairs({ sol = mat_sol, voile = mat_voile, sable = mat_sable, roche = mat_roche, grain = grain }) do
+		mats[nom] = f()
+		respirer()
+	end
+	if IKER_LUNE_CHARGER then
+		IKER_LUNE_CHARGER(function() CHARGE.prochain = 0 coroutine.yield() end)   -- avant le premier dessin du ciel
+	end
+	compo_cache = c
+	remplir(mats, function(q)
+		if not modeles[q.m] then
+			local m = modele(q.m)
+			CHARGE.chauffer(m.m[1], m.mat)
+		end
+		q.pret = true
+		CHARGE.morceau()
+		respirer()
+	end)
+end
+-- appelée dans le rendu : les maillages construits depuis l'image précédente, dessinés très loin sous la carte
+function CHARGE.dessiner_chauffe()
+	local file_chauffe = CHARGE.chauffe
+	if #file_chauffe == 0 then return end
+	CHARGE.chauffe = {}
+	local loin = Matrix()
+	loin:SetTranslation(Vector(0, 0, -60000))
+	cam.PushModelMatrix(loin)
+	for _, e in ipairs(file_chauffe) do
+		render.SetMaterial(e.mat or matgris)
+		e.m:Draw()
+	end
+	cam.PopModelMatrix()
+end
+
+local function noter(texte)
+	print("[iker] " .. texte)
+	file.Append("iker_chargement.txt", os.date("%d/%m %H:%M:%S ") .. texte .. string.char(10))
+end
+
+local function finir()
+	CHARGE.tache = nil
+	hook.Remove("Think", "iker_charge")
+end
+
+local function avancer()
+	local pos = IKER_REPERE_POS and IKER_REPERE_POS()
+	if not pos or pos:DistToSqr(CHARGE.cible) >= 1 then
+		noter("préparation abandonnée : repère retiré ou déplacé")
+		compo_cache = nil
+		return finir()
+	end
+	CHARGE.images = CHARGE.images + 1
+	local maintenant = SysTime()
+	if CHARGE.dernier then CHARGE.pire = math.max(CHARGE.pire, (maintenant - CHARGE.dernier) * 1000) end
+	CHARGE.dernier = maintenant
+	local t = SysTime()
+	CHARGE.limite = t + CHARGE.budget:GetFloat() / 1000
+	local ok, err = coroutine.resume(CHARGE.tache, CHARGE.cible)
+	CHARGE.tranche = math.max(CHARGE.tranche, (SysTime() - t) * 1000)
+	if not ok then
+		panne = true
+		noter("préparation arrêtée après une erreur : " .. tostring(err))
+		finir()
+	elseif coroutine.status(CHARGE.tache) == "dead" then
+		noter(string.format("décor prêt en %.1f s (%d images), pire image %.0f ms, plus longue tranche %.0f ms",
+			SysTime() - CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche))
+		finir()
+		CHARGE.scenes()
+	end
+end
+
+-- le décor monté, ce que les scènes construiraient à leur lancement se prépare en fond (gels de 1 à 3 s sinon)
+function CHARGE.scenes()
+	if CHARGE.chauffees or CHARGE.extra then return end
+	local function pause() coroutine.yield() end
+	CHARGE.extra = coroutine.create(function()
+		if IKER_GENJUTSU_CHARGER then IKER_GENJUTSU_CHARGER() pause() end
+		if IKER_HURLE_CHARGER then IKER_HURLE_CHARGER(respirer) pause() end
+		if CHARGE.course then CHARGE.course() end
+	end)
+	hook.Add("Think", "iker_charge_scenes", function()
+		CHARGE.limite = SysTime() + CHARGE.budget:GetFloat() / 1000
+		local ok, err = coroutine.resume(CHARGE.extra)
+		if not ok then noter("préchauffage des scènes arrêté : " .. tostring(err)) end
+		if not ok or coroutine.status(CHARGE.extra) == "dead" then
+			hook.Remove("Think", "iker_charge_scenes")
+			CHARGE.extra, CHARGE.chauffees = nil, ok
+			if ok then noter("scènes prêtes") end
+		end
+	end)
+end
+IKER_JSON = function(texte) return json(texte) end
+
+function CHARGE.demander(centre)
+	if CHARGE.tache and CHARGE.cible:DistToSqr(centre) < 1 then return end
+	CHARGE.cible, CHARGE.tache = centre, coroutine.create(preparer)
+	CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche = SysTime(), 0, 0, 0
+		CHARGE.dernier = nil
+	noter("le décor se prépare, sans bloquer le jeu")
+	hook.Add("Think", "iker_charge", avancer)
+end
+end
+
 -- boîte fermée : tout ce qui est au-delà de ses parois est effacé puis remplacé par le ciel sans fin
 -- et par la suite des géants (croc, arbres de lisière). Console : iker_boite <0|1>
 local boite = true
@@ -759,8 +1027,8 @@ end)
 -- la meute se dessine ici, avant le décor lointain : celui-ci est une miniature proche de l'oeil qui la couperait
 local meute_dedans, course_dedans
 local function dessiner_compo(centre)
-	compo_cache = compo_cache or charger_compo(centre)
 	local c = compo_cache
+	if not c then return CHARGE.demander(centre) end
 	brouillard(true)
 	render.SetMaterial(mat_sol())
 	local k = IKER_SOUFFLE and IKER_SOUFFLE() or 1       -- la mâchoire respire
@@ -804,10 +1072,12 @@ local function dessiner_compo(centre)
 	local oeil = EyePos()
 	local dedans = oeil:WithinAABox(c.mins, c.maxs)
 	brouillard(false)
-	if meute_dedans then meute_dedans() end
-	if course_dedans then course_dedans() end
-	if cine_dedans then cine_dedans() end
-	if IKER_ECHO_DESSINER then IKER_ECHO_DESSINER() end
+	if not CHARGE.tache then                             -- meute et scènes : une fois le décor entier monté
+		if meute_dedans then meute_dedans() end
+		if course_dedans then course_dedans() end
+		if cine_dedans then cine_dedans() end
+		if IKER_ECHO_DESSINER then IKER_ECHO_DESSINER() end
+	end
 	if boite and dedans then infini(c, oeil) elseif cube then dessiner_cube(c) end
 end
 -- la scène vue à travers la dernière paroi de la grotte. base : matrice scène vers grotte ; oeil, regard : la caméra
@@ -817,8 +1087,8 @@ function IKER_PORTE_DESSINER(base, oeil, regard, delta)
 		repere = IKER_REPERE_POS and IKER_REPERE_POS()
 		if not repere then return end
 	end
-	compo_cache = compo_cache or charger_compo(repere)
 	local c = compo_cache
+	if not c then return CHARGE.demander(repere) end
 	-- le ciel de la nuit, centré sur la vraie caméra, sans écrire la profondeur : tout le reste passe devant
 	local autour = Matrix()
 	autour:SetTranslation(EyePos())
@@ -848,7 +1118,8 @@ function IKER_PORTE_DESSINER(base, oeil, regard, delta)
 end
 
 function IKER_MAT_ROCHE() return mat_sol() end
-function IKER_SCENE() return compo_cache, modele end
+-- les autres scripts n'ont la scène que complète : à moitié construite, le genjutsu partirait et gèlerait le jeu
+function IKER_SCENE() return not CHARGE.tache and compo_cache or nil, modele end
 -- redessine les pièces (falaises, croc, arbres, pierres) avec le matériau déjà posé par l'appelant
 function IKER_PIECES_DESSINER(avant_piece, base)
 	local c = compo_cache
@@ -1264,10 +1535,10 @@ do
 		if anim then return anim end
 		local texte = texte_de("iker_loup_anim.txt")
 		if not texte then print("[iker_course] iker_loup_anim.txt absent") return end
-		local d, debut = util.JSONToTable(texte, true), SysTime()
-		anim, place = {}, d.arret
+		local d, debut = json(texte), SysTime()
+		local poses_lues = {}                                -- publiées une fois complètes
 		for k, p in ipairs(d.poses) do
-			anim[k] = morceaux(d.n, function(t)
+			poses_lues[k] = morceaux(d.n, function(t)
 				for i = t * 3 + 1, t * 3 + 3 do
 					local v = (d.idx[i] - 1) * 3
 					mesh.Position(Vector(p[v + 1], p[v + 2], p[v + 3]))
@@ -1276,9 +1547,12 @@ do
 				end
 			end)
 		end
+		anim, place = poses_lues, d.arret
 		print(string.format("[iker_course] %d poses de %d triangles en %.1f s", #anim, d.n, SysTime() - debut))
 		return anim
 	end
+
+	CHARGE.course = charger
 
 	course_dedans = function()
 		local v, c = donnees_vie()
@@ -1568,7 +1842,7 @@ do
 		end)
 	end
 	timer.Create("iker_precharge_attente", 2, 0, function()
-		if donnees_vie() then
+		if donnees_vie() and not CHARGE.tache then
 			timer.Remove("iker_precharge_attente")
 			precharger()
 		end
@@ -2045,6 +2319,7 @@ local function dessiner(prof, ciel)
 	render.FogMode(MATERIAL_FOG_NONE)
 	if kit then dessiner_kit(repere) return end
 	if crocg then dessiner_croc_geant(repere) return end
+	CHARGE.dessiner_chauffe()
 	if compo then dessiner_compo(repere) return end
 	dessiner_sol(repere)
 	for _, e in ipairs(maillages) do
@@ -2109,7 +2384,7 @@ timer.Create("iker_arbres_repere", 0.5, 0, function()
 		if garde and garde.pos:DistToSqr(pos) < 1 then compo_cache = garde.c end
 		repere = pos
 	elseif repere then
-		garde = { pos = repere, c = compo_cache }
+		garde = { pos = repere, c = not CHARGE.tache and compo_cache or nil }
 		repere, compo_cache, maillages = nil, nil, nil
 	end
 end)

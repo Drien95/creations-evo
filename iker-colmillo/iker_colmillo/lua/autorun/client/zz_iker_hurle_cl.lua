@@ -38,12 +38,13 @@ end
 local trait = CreateMaterial("iker_hurle_trait", "UnlitGeneric",
 	{ ["$basetexture"] = "vgui/white", ["$vertexcolor"] = 1, ["$additive"] = 1, ["$translucent"] = 1, ["$nocull"] = 1 })
 local LARGE = 2.6
-local function cassures(pos, germes)
+local function cassures(pos, germes, pause)
 	local vues, bords = {}, {}
 	local function cle(i) return math.floor(pos[i + 1] + 0.5) .. ":" .. math.floor(pos[i + 2] + 0.5) .. ":" .. math.floor(pos[i + 3] + 0.5) end
 	for g, e in ipairs(germes) do
 		bords[g] = {}
 		for _, t in ipairs(e.tris) do
+			if pause then pause() end
 			for k = 0, 2 do
 				local i, j = t * 9 + k * 3, t * 9 + (k + 1) % 3 * 3
 				local a, b = cle(i), cle(j)
@@ -81,8 +82,9 @@ end
 
 -- le croc découpé en morceaux : chaque triangle va au germe le plus proche
 local eclats
-local function decouper()
-	local d = util.JSONToTable(IKER_TEXTE and IKER_TEXTE("iker_croc_g5.txt") or "", true)
+local function decouper(pause)
+	local texte = IKER_TEXTE and IKER_TEXTE("iker_croc_g5.txt") or ""
+	local d = texte ~= "" and (pause and IKER_JSON(texte) or util.JSONToTable(texte, true))
 	if not d then print("[iker_hurle] croc absent") return {} end
 	local pos, uv, col, n = d.pos, d.uv, d.col, d.n
 	local centres, bas, haut = {}, math.huge, -math.huge
@@ -99,6 +101,7 @@ local function decouper()
 		germes[g] = { c = centres[t % n + 1], tris = {} }
 	end
 	for t = 1, n do
+		if pause and t % 20 == 0 then pause() end
 		local c, mieux, dist = centres[t], 1, math.huge
 		for g = 1, MORCEAUX do
 			local k = germes[g].c
@@ -110,7 +113,7 @@ local function decouper()
 		l[#l + 1] = t - 1
 	end
 	local liste = {}
-	local bords = cassures(pos, germes)
+	local bords = cassures(pos, germes, pause)
 	for g, e in ipairs(germes) do
 		if #e.tris > 0 then
 			local milieu = Vector()
@@ -127,6 +130,7 @@ local function decouper()
 				end
 			end
 			mesh.End()
+			if pause then pause() end
 			local function r(nom, a, b) return util.SharedRandom(nom, a, b, g) end
 			local dehors = Vector(milieu.x, milieu.y, 0):GetNormalized()
 			liste[#liste + 1] = { m = m, filets = filets(pos, bords[g], milieu), c = milieu, h = (milieu.z - bas) / math.max(1, haut - bas),
@@ -138,6 +142,12 @@ local function decouper()
 end
 
 -- appelé par la scène à la place du croc : place = la matrice qu'aurait eue le croc (proche ou lointain)
+function IKER_HURLE_CHARGER(pause)
+	if not eclats then
+		local prets = decouper(pause)
+		eclats = eclats or prets
+	end
+end
 local mat, local_m = Matrix(), Matrix()
 local lumiere = CreateMaterial("iker_hurle_lumiere", "UnlitGeneric",
 	{ ["$basetexture"] = "sprites/light_glow02", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$additive"] = 1, ["$translucent"] = 1 })

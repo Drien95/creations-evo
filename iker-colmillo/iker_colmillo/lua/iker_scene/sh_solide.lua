@@ -58,6 +58,7 @@ return function(D, FACES)
 		return coques
 	end
 
+	local derniere_image = -1
 	local solide_client = CreateConVar("iker_solide_client", "1", FCVAR_REPLICATED, "collisions aussi côté client")
 	local ENT = { Type = "anim", Base = "base_anim", PrintName = "Décor solide d'Iker", Spawnable = false }
 	function ENT:SetupDataTables()
@@ -99,7 +100,11 @@ return function(D, FACES)
 	function ENT:Draw() end
 	function ENT:Think()
 		if self.batie and CLIENT and not IsValid(self:GetPhysicsObject()) then self.batie = false end
-		if not self.batie then self:Batir() end
+		-- côté client, UN seul bloc par image : un joueur qui arrive reçoit tous les blocs d'un coup
+		if not self.batie and self:GetPrete() and (SERVER or derniere_image ~= FrameNumber()) then
+			if CLIENT then derniere_image = FrameNumber() end
+			self:Batir()
+		end
 		if CLIENT then
 			local phys = self:GetPhysicsObject()
 			if IsValid(phys) then phys:SetPos(self:GetPos()) phys:SetAngles(angle_zero) phys:EnableMotion(false) end
@@ -174,6 +179,9 @@ return function(D, FACES)
 			e:SetPrete(true)
 			e:Batir()
 			bloc = bloc + 1
+			if math.floor(bloc * 10 / NB_BLOCS) > math.floor((bloc - 1) * 10 / NB_BLOCS) then
+				print(string.format("[iker_solide] %d %%", math.floor(bloc * 10 / NB_BLOCS) * 10))
+			end
 			if bloc == NB_BLOCS then
 				print(string.format("[iker_solide] %d morceaux posés", NB_BLOCS))
 				timer.Simple(1, function() controler(origine) end)
