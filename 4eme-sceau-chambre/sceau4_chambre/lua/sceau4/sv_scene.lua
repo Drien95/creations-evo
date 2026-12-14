@@ -94,6 +94,7 @@ local function effacer()
 	timer.Remove("sceau4_vie")
 	timer.Remove("sceau4_mobiles")
 	if SCEAU4.arreter then SCEAU4.arreter() end
+	if SCEAU4.instances then SCEAU4.instances(true) end
 	local n = 0
 	for _, e in ipairs(ents.FindByClass(CLASSE)) do
 		if not e.retrait then
@@ -451,6 +452,62 @@ function SCEAU4.portes()
 		end
 	end
 end
+
+------------------------------------------------------------------ instances (salles de briefing, reflet)
+-- Le décor est un IMesh : il ne cache rien au moteur. Sans ceci, chaque client dessine TOUS les joueurs
+-- de la boîte à travers les murs (les deux salles de briefing pleines = lag du 13/12/2026).
+-- Un joueur dans une salle ne reçoit que les joueurs de sa salle, et les autres ne le reçoivent plus.
+local salleDe = setmetatable({}, { __mode = "k" })
+local function salleJoueur(p)
+	if not SCEAU4.etat.pose or not p:Alive() then return nil end
+	local d = p:GetPos() - SCEAU4.etat.origine
+	if d.z < 500 or d.z > 1520 then return nil end
+	for a, t in pairs(TP) do
+		local s = t.salle
+		if d.x >= s[1] - 60 and d.x <= s[1] + SALLE_X + 60 and d.y >= s[2] - 60 and d.y <= s[2] + SALLE_Y + 60 then return a end
+	end
+	if d.x > -3900 and d.x < -2700 and d.y > 2650 and d.y < 3850 then return "reflet" end
+end
+
+local function cacher(vu, pour, oui)
+	vu:SetPreventTransmit(pour, oui)
+	for _, w in ipairs(vu:GetWeapons()) do w:SetPreventTransmit(pour, oui) end
+end
+
+function SCEAU4.instances(tout_rendre)
+	local liste, change = player.GetAll(), false
+	for _, p in ipairs(liste) do
+		local s = (not tout_rendre) and salleJoueur(p) or nil
+		if (salleDe[p] or false) ~= (s or false) then change = true end
+		salleDe[p] = s or false
+	end
+	if not change and not tout_rendre then return end
+	for _, a in ipairs(liste) do
+		for _, b in ipairs(liste) do
+			if a ~= b then
+				local sa, sb = salleDe[a] or false, salleDe[b] or false
+				local separes = (sa or sb) and sa ~= sb and true or false
+				if a.sceau4_cache == nil then a.sceau4_cache = {} end
+				if (a.sceau4_cache[b] or false) ~= separes then
+					a.sceau4_cache[b] = separes
+					cacher(a, b, separes)
+				end
+			end
+		end
+	end
+end
+hook.Add("PlayerSpawn", "sceau4_instances", function(p)
+	-- armes neuves après une réapparition : on réapplique l'état déjà connu
+	timer.Simple(0.5, function()
+		if not IsValid(p) then return end
+		for _, q in ipairs(player.GetAll()) do
+			if q ~= p then
+				if p.sceau4_cache and p.sceau4_cache[q] then cacher(p, q, true) end
+				if q.sceau4_cache and q.sceau4_cache[p] then cacher(q, p, true) end
+			end
+		end
+	end)
+end)
 
 ------------------------------------------------------------------ salle du reflet (bonus)
 local visions = {}

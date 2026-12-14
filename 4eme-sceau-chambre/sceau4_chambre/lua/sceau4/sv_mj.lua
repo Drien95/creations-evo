@@ -464,6 +464,7 @@ end)
 local prochaineTraction = 0
 function SCEAU4.vie()
 	SCEAU4.portes()
+	SCEAU4.instances()
 	-- aucune marche de la chambre ne demande un saut (la plus haute fait 20 u)
 	for _, p in ipairs(player.GetAll()) do
 		local ici = SCEAU4.dedans(p:GetPos())
