@@ -889,7 +889,7 @@ function CHARGE.scenes()
 	if CHARGE.chauffees or CHARGE.extra then return end
 	local function pause() coroutine.yield() end
 	CHARGE.extra = coroutine.create(function()
-		if IKER_GENJUTSU_CHARGER then IKER_GENJUTSU_CHARGER() pause() end
+		if IKER_GENJUTSU_CHARGER then IKER_GENJUTSU_CHARGER(pause) pause() end
 		if IKER_HURLE_CHARGER then IKER_HURLE_CHARGER(respirer) pause() end
 		if CHARGE.course then CHARGE.course() end
 	end)

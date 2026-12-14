@@ -36,9 +36,14 @@ return function(G)
 		return m
 	end
 
-	local function construire_murs(g, ouvert)
+	-- la grotte se construit en fond, quelques millisecondes par image (d'un bloc : 0,3 s de gel)
+	local reprise = 0
+	local function souffler()
+		if SysTime() > reprise then coroutine.yield() end
+	end
+
+	local function construire_murs(g, ouvert, murs)
 		local NA, DS = 40, 20
-		local murs = {}
 		for n = 1, 7 do
 			local s0 = n == 1 and -220 or (n - 1) * PAS
 			local s1 = n == 7 and LONG + 220 or n * PAS
@@ -48,6 +53,7 @@ return function(G)
 			end
 			local m = math.ceil((s1 - s0) / DS)
 			for i = 0, m - 1 do
+				souffler()
 				local u, v = s0 + (s1 - s0) * i / m, s0 + (s1 - s0) * (i + 1) / m
 				for j = 0, NA - 1 do
 					local a, b = math.pi * j / NA, math.pi * (j + 1) / NA
@@ -80,9 +86,9 @@ return function(G)
 					tris[#tris + 1], tris[#tris + 2], tris[#tris + 3] = milieu, gauche, droite
 				end
 			end
+			souffler()
 			murs[n] = mailler(g, tris, n)
 		end
-		return murs
 	end
 
 	-- table (u, v) -> point de la paroi, calculée une fois : plus aucun calcul de roche pendant le jeu
@@ -90,6 +96,7 @@ return function(G)
 	local function table_paroi(g, sc, sens)
 		local t = {}
 		for i = 0, 58 do
+			souffler()
 			t[i] = {}
 			for j = 0, 30 do
 				local u, v = TU + i * TP, TV + j * TP
@@ -220,6 +227,14 @@ return function(G)
 
 	local tache                                            -- toile en cours de peinture : { co, p }
 
+	local chantier                                          -- construction en cours : { co, v }
+	local function abandonner()
+		if not chantier then return end
+		for _, m in pairs(chantier.v.murs) do m:Destroy() end
+		if chantier.v.porche then chantier.v.porche:Destroy() end
+		chantier = nil
+	end
+
 	local function liberer()
 		if not vue then return end
 		for _, m in ipairs(vue.murs) do m:Destroy() end
@@ -257,6 +272,7 @@ return function(G)
 				anneau[j] = q + HAUT * (G.SOL + z - (j % NA == 0 and 90 * relief or 0))
 			end
 			anneaux[k] = anneau
+			souffler()
 		end
 		local tris = {}
 		local function triangle(a, b, c, l)
@@ -272,6 +288,7 @@ return function(G)
 		end
 		local function quad(a, b, c, d, l) triangle(a, b, c, l) triangle(a, c, d, l) end
 		for k = 0, #anneaux - 1 do
+			souffler()
 			for j = 0, NA - 1 do quad(anneaux[k][j], anneaux[k][j + 1], anneaux[k + 1][j + 1], anneaux[k + 1][j], 1) end
 		end
 		local fond = O - F * 150                                    -- l'obscurité dans la porte, vue de la tanière
@@ -340,17 +357,38 @@ return function(G)
 		render.SetStencilEnable(false)
 	end
 
-	local function construire(e)
-		local g = G.repere(e:GetPos(), e:GetCap())
-		local sortie = e:GetSortie()
-		local p = not sortie:IsZero() and G.passage(g, e:GetCap(), sortie) or nil
-		local scene = GetGlobalInt("iker_scene", 0)   -- scène 1 : la dernière paroi reste pleine
-		vue = { e = e, scene = scene, g = g, passage = p, murs = construire_murs(g, p ~= nil and scene ~= 1), porche = p and construire_porche(p) or nil,
-			grandes = {}, petites = {}, dits = {} }
+	local BUDGET_CHANTIER = 0.004                        -- secondes de construction par image au plus
+	local function construire(v, g, ouvert)
+		construire_murs(g, ouvert, v.murs)
+		if v.passage then v.porche = construire_porche(v.passage) end
 		for n = 1, 7 do
 			local sc = (n - 0.5) * PAS
-			vue.grandes[n] = { table = table_paroi(g, sc, G.cote(n)), prochain = 0 }
-			vue.petites[n] = { table = table_paroi(g, sc, -G.cote(n)), prochain = 0 }
+			v.grandes[n] = { table = table_paroi(g, sc, G.cote(n)), prochain = 0 }
+			v.petites[n] = { table = table_paroi(g, sc, -G.cote(n)), prochain = 0 }
+		end
+	end
+
+	-- lance ou poursuit la construction ; la vue n'est remplacée qu'une fois la nouvelle complète
+	local function batir(e, scene)
+		if chantier and (chantier.v.e ~= e or chantier.v.scene ~= scene) then abandonner() end
+		if not chantier then
+			local g = G.repere(e:GetPos(), e:GetCap())
+			local sortie = e:GetSortie()
+			local p = not sortie:IsZero() and G.passage(g, e:GetCap(), sortie) or nil
+			local v = { e = e, scene = scene, g = g, passage = p, murs = {}, grandes = {}, petites = {}, dits = {} }
+			local ouvert = p ~= nil and scene ~= 1               -- scène 1 : la dernière paroi reste pleine
+			chantier = { v = v, co = coroutine.create(function() construire(v, g, ouvert) end) }
+		end
+		reprise = SysTime() + BUDGET_CHANTIER
+		local ok, erreur = coroutine.resume(chantier.co)
+		if not ok then
+			if not chantier.signale then print("[iker_grotte] construction arrêtée : " .. tostring(erreur)) end
+			chantier.signale = true                           -- gardé tel quel : pas de nouvel essai à chaque image
+		elseif coroutine.status(chantier.co) == "dead" and not chantier.signale then
+			local v = chantier.v
+			chantier = nil
+			liberer()
+			vue = v
 		end
 	end
 
@@ -479,11 +517,17 @@ return function(G)
 
 	hook.Add("Think", "iker_grotte", function()
 		local e = ents.FindByClass(G.CLASSE)[1]
-		if vue and (e ~= vue.e or not IsValid(vue.e) or vue.scene ~= GetGlobalInt("iker_scene", 0)) then liberer() end
-		if not IsValid(e) or not e:GetPrete() or courant(e) == 0 then return end
-		if not vue then construire(e) end
-		local dedans = G.dedans(vue.g, EyePos())
+		local scene = GetGlobalInt("iker_scene", 0)   -- scène 1 : la dernière paroi reste pleine
+		if vue and (e ~= vue.e or not IsValid(vue.e)) then liberer() end
+		if not IsValid(e) or not e:GetPrete() then abandonner() return end
+		-- dès que la grotte existe, avant le premier feu : rien à construire quand le joueur y arrive
+		if not vue or vue.scene ~= scene then batir(e, scene) elseif chantier then abandonner() end
+		if courant(e) == 0 then return end
+		local v = vue or chantier and chantier.v
+		if not v then return end
+		local dedans = G.dedans(v.g, EyePos())
 		IKER_GROTTE_ACTIVE = dedans
+		if not vue then return end
 		if dedans and not vue.son then
 			vue.son = CreateSound(LocalPlayer(), "ambient/fire/fire_small_loop1.wav")
 			vue.son:PlayEx(0.5, 95)
@@ -491,7 +535,7 @@ return function(G)
 			vue.son:Stop()
 			vue.son = nil
 		end
-		if not dedans then return end
+		if not dedans or not vue then return end
 		local n = courant(e)
 		local t = CurTime() - feu(e, n)
 		if t < 1 and une_fois("feu" .. n) then jouer("ambient/fire/gascan_ignite1.wav", 80, 0.7) end
@@ -567,5 +611,5 @@ return function(G)
 		vue.porche:Draw()
 		if IKER_BROUILLARD then IKER_BROUILLARD(false) end
 	end)
-	hook.Add("ShutDown", "iker_grotte", liberer)
+	hook.Add("ShutDown", "iker_grotte", function() abandonner() liberer() end)
 end

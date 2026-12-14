@@ -68,8 +68,6 @@ local function materiaux()
 		{ ["$basetexture"] = "vgui/white", ["$additive"] = 1, ["$translucent"] = 1, ["$nocull"] = 1 })
 	return true
 end
-IKER_GENJUTSU_CHARGER = materiaux          -- préchauffage, une fois le décor monté
-
 -- stencil : marque les pixels dont la géométrie est à l'intérieur d'une sphère (volume, « z fail »)
 local function volume(o, r, ref_op)
 	render.CullMode(MATERIAL_CULLMODE_CW)
@@ -102,8 +100,7 @@ end
 
 -- le relief refait pour la grille : coordonnées projetées d'en haut, les mêmes que celles du sol plat, donc de vrais
 -- carreaux qui suivent les bosses. Seules les parois presque verticales sont projetées de côté.
-local function carreaux(c)
-	if c.carreaux then return c.carreaux end
+local function batir_carreaux(c, souffler)
 	local liste, o, tampon = {}, c.origine, {}
 	local function vider()
 		if #tampon == 0 then return end
@@ -121,6 +118,7 @@ local function carreaux(c)
 	for _, d in ipairs(c.brut) do
 		local pos = d.pos
 		for t = 0, d.n - 1 do
+			if t % 100 == 99 then souffler() end
 			local i = t * 9
 			local p1 = Vector(pos[i + 1], pos[i + 2], pos[i + 3])
 			local p2 = Vector(pos[i + 4], pos[i + 5], pos[i + 6])
@@ -132,12 +130,40 @@ local function carreaux(c)
 				if dessus then tampon[#tampon + 1] = { v, x / 768, y / 768 }
 				else tampon[#tampon + 1] = { v, (cote_x and y or x) / 768, z / 768 } end
 			end
-			if #tampon >= 24000 then vider() end
+			if #tampon >= 6000 then vider() souffler() end
 		end
 	end
 	vider()
 	c.carreaux = liste
-	return liste
+end
+
+-- construits en fond, quelques millisecondes par image (d'un bloc : 1,8 s de gel). Vrai quand ils sont prêts.
+local BUDGET = 0.004
+local function pret(c)
+	if c.carreaux then return true end
+	if not c.chantier then
+		local reprise = 0
+		local function souffler()
+			if SysTime() > reprise then coroutine.yield() reprise = SysTime() + BUDGET end
+		end
+		c.chantier = coroutine.create(function()
+			reprise = SysTime() + BUDGET
+			batir_carreaux(c, souffler)
+		end)
+	end
+	local ok, erreur = coroutine.resume(c.chantier)
+	if not ok then
+		print("[iker_genjutsu] relief de la grille abandonné : " .. tostring(erreur))
+		c.carreaux = {}
+	end
+	return c.carreaux ~= nil
+end
+
+-- préchauffage, une fois le décor monté. pause() rend la main jusqu'à l'image suivante
+function IKER_GENJUTSU_CHARGER(pause)
+	materiaux()
+	local c = IKER_SCENE and IKER_SCENE()
+	while c and not pret(c) do pause() end
 end
 
 -- le décor redessiné avec la grille : ses coordonnées suivent le monde, la grille épouse chaque relief
@@ -147,7 +173,7 @@ local function redessiner(c, materiau, gonfle)
 	m:Scale(Vector(1, 1, gonfle))
 	render.SetMaterial(materiau)
 	cam.PushModelMatrix(m)
-	for _, e in ipairs(carreaux(c)) do e:Draw() end
+	for _, e in ipairs(c.carreaux) do e:Draw() end
 	cam.PopModelMatrix()
 	if not IKER_PIECES_DESSINER then return end
 	-- les pièces débordent de la zone : mêmes plans de coupe que la scène
@@ -293,7 +319,7 @@ local function domaine(c, t)
 			if passe == 2 then render.OverrideDepthEnable(true, false) end
 			render.SetMaterial(materiau)
 			cam.PushModelMatrix(m)
-			for _, e in ipairs(carreaux(c)) do e:Draw() end
+			for _, e in ipairs(c.carreaux) do e:Draw() end
 			cam.PopModelMatrix()
 			if IKER_PIECES_DESSINER then          -- écrasées plus bas, les pièces scintillent
 				IKER_PIECES_DESSINER(function() render.SetMaterial(materiau) end, base)
@@ -310,7 +336,7 @@ hook.Add("PostDrawTranslucentRenderables", "iker_genjutsu", function(prof, ciel)
 	local t = temps()
 	if prof or ciel or not t or IKER_GROTTE_ACTIVE or not IKER_SCENE then return end
 	local c = IKER_SCENE()
-	if not c or not materiaux() then return end
+	if not c or not materiaux() or not pret(c) then return end
 	if t >= PLAT_DE and (vers_grotte or t < LIBERE) then domaine(c, t) return end
 	PORTEE = c.mins:Distance(c.maxs)
 	onde_au_sol(c, t)
