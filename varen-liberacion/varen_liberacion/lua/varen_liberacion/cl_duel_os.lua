@@ -80,6 +80,44 @@ hook.Add("UpdateAnimation", "varen_duel_cycle", function(p)
 	return true
 end)
 
+-- Sur EVO, d'autres addons tiennent aussi l'animation des joueurs (wiltOS, stances, armes). Selon l'ordre des hooks,
+-- les deux ci-dessus peuvent ne jamais tourner : la séquence et surtout son instant (SetCycle) restent ceux du serveur.
+-- Les coups du combat ne sont faits QUE de l'instant de l'animation (lever, frapper) : les bras restaient figés, alors
+-- que le geste et le relevé, faits de rotations d'os, passaient (vu sur EVO le 14/12). Juste avant de dessiner chaque
+-- duelliste, et à chaque image depuis le duel, on repose donc la séquence et l'instant voulus, et on vide les gestes
+-- superposés (wiltOS joue ses attaques dans un emplacement de geste, par-dessus le corps).
+local GESTES = {}
+for _, g in ipairs({ "GESTURE_SLOT_ATTACK_AND_RELOAD", "GESTURE_SLOT_GRENADE", "GESTURE_SLOT_JUMP", "GESTURE_SLOT_SWIM",
+	"GESTURE_SLOT_FLINCH", "GESTURE_SLOT_VCD", "GESTURE_SLOT_CUSTOM" }) do
+	if _G[g] then GESTES[#GESTES + 1] = _G[g] end
+end
+local function imposer(p)
+	local t = tenus[p]
+	if not t or not t.de then return end
+	local nom = couranteDe(t).s
+	local seq = p:LookupSequence(nom)
+	if not seq or seq < 0 then t.manque = nom return end
+	t.manque = nil
+	if p:GetSequence() ~= seq then p:SetSequence(seq) end
+	p:SetPlaybackRate(0)
+	p:SetCycle(cycle(t))
+	for _, g in ipairs(GESTES) do p:AnimResetGestureSlot(g) end
+end
+hook.Add("PrePlayerDraw", "varen_duel_imposer", function(p)
+	if tenus[p] then
+		imposer(p)
+		p:InvalidateBoneCache()
+	end
+end)
+-- pour le diagnostic : séquence et instant voulus, puis ceux du joueur
+function VarenDuelOs.etat(p)
+	local t = tenus[p]
+	if not t or not t.de then return "pas tenu" end
+	local seq = p:GetSequence()
+	return string.format("voulu %s %.2f, joué %s %.2f%s", couranteDe(t).s, cycle(t), p:GetSequenceName(seq) or "?", p:GetCycle(),
+		t.manque and (" ; séquence absente du modèle : " .. t.manque) or "")
+end
+
 -- ---------- les appuis : la paume gauche et les deux talons cherchent le sol ----------
 -- Aucune cinématique inverse dans le jeu : à chaque image, un des angles d'un membre est essayé un peu plus loin ;
 -- l'essai est gardé si le bout du membre s'est rapproché de son appui, annulé sinon. Marche quel que soit le modèle.
@@ -354,6 +392,7 @@ function VarenDuelOs.tenir(p, de, vers, k, sol)
 	end
 	t.sol = sol
 	t.de, t.vers, t.part = P[de] or P.libre, P[vers] or P.libre, math.Clamp(k, 0, 1)
+	imposer(p)
 	appliquer(p, t)
 	p:InvalidateBoneCache()
 end
