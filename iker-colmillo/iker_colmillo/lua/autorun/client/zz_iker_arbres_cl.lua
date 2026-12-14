@@ -68,10 +68,24 @@ end
 -- construisait dans la même image et le jeu gelait au collage). respirer() rend la main quand le budget de l'image
 -- est dépensé ; hors de cette coroutine elle ne fait rien. JAMAIS entre mesh.Begin et mesh.End.
 local CHARGE = { tache = nil, limite = 0, lot = 2000 }
-CHARGE.budget = CreateClientConVar("iker_budget", "4", true, false, "ms par image pour préparer le décor", 1, 20)
+CHARGE.budget = CreateClientConVar("iker_budget", "8", true, false, "ms par image pour préparer le décor", 1, 20)
 function CHARGE.en_fond() return CHARGE.tache ~= nil and coroutine.running() == CHARGE.tache end
 local function respirer()
 	if CHARGE.en_fond() and SysTime() > CHARGE.limite then coroutine.yield() end
+end
+-- le décor apparaît morceau par morceau : chaque maillage neuf passe une fois par la carte graphique (hors de vue)
+-- dès sa construction, sinon tout partirait au premier regard et le jeu gèlerait
+CHARGE.chauffe = {}
+function CHARGE.chauffer(m, mat)
+	if CHARGE.en_fond() then CHARGE.chauffe[#CHARGE.chauffe + 1] = { m = m, mat = mat } end
+end
+-- apparition comme un collage AdvDupe2 : un morceau visible à la fois, même quand la construction va plus vite
+CHARGE.apparition = CreateClientConVar("iker_apparition", "15", true, false, "ms entre deux morceaux du décor", 0, 200)
+CHARGE.montre, CHARGE.prochain = false, 0
+function CHARGE.morceau()
+	if not (CHARGE.en_fond() and CHARGE.montre) then return end
+	while SysTime() < CHARGE.prochain do coroutine.yield() end
+	CHARGE.prochain = SysTime() + CHARGE.apparition:GetFloat() / 1000
 end
 
 -- gros JSON pendant la préparation : décodé ici en rendant la main (util.JSONToTable d'un bloc gelait 0,5 s).
@@ -177,6 +191,7 @@ local function morceaux(n, sommets)
 		for t = debut, fin do sommets(t) end
 		mesh.End()
 		liste[#liste + 1] = m
+		CHARGE.chauffer(m)
 		respirer()
 	end
 	return liste
@@ -478,11 +493,12 @@ local function cases(d)
 		c.centre = (c.mini + c.maxi) / 2
 		c.rayon = c.mini:Distance(c.maxi) / 2
 	end
+	table.sort(liste, function(a, b) return a.centre:Length2DSqr() < b.centre:Length2DSqr() end)
 	return liste
 end
-local function paquet(d, tuile, gain)
+local function paquet(liste, mat, d, tuile, gain)
 	gain = gain or 1
-	local liste, pos, col, LOT = {}, d.pos, d.col, CHARGE.en_fond() and CHARGE.lot or 8000
+	local pos, col, LOT = d.pos, d.col, CHARGE.en_fond() and CHARGE.lot or 8000
 	for _, case in ipairs(cases(d)) do
 	for debut = 1, #case.tris, LOT do
 		local n = math.min(LOT, #case.tris - debut + 1)
@@ -516,10 +532,11 @@ local function paquet(d, tuile, gain)
 		end
 		mesh.End()
 		liste[#liste + 1] = { m = m, centre = case.centre, rayon = case.rayon }
+		CHARGE.chauffer(m, mat)
+		CHARGE.morceau()
 		respirer()
 	end
 	end
-	return liste
 end
 local matvoile
 local function mat_voile()
@@ -541,8 +558,8 @@ local function mat_sable()
 	matsable:SetVector("$color2", NUIT)
 	return matsable
 end
-local function paquet_voile(d, tuile, gain)
-	local liste, pos, col, a, LOT = {}, d.pos, d.col, d.a, CHARGE.en_fond() and CHARGE.lot or 8000
+local function paquet_voile(liste, mat, d, tuile, gain)
+	local pos, col, a, LOT = d.pos, d.col, d.a, CHARGE.en_fond() and CHARGE.lot or 8000
 	for _, case in ipairs(cases(d)) do
 	for debut = 1, #case.tris, LOT do
 		local n = math.min(LOT, #case.tris - debut + 1)
@@ -569,10 +586,11 @@ local function paquet_voile(d, tuile, gain)
 		end
 		mesh.End()
 		liste[#liste + 1] = { m = m, centre = case.centre, rayon = case.rayon }
+		CHARGE.chauffer(m, mat)
+		CHARGE.morceau()
 		respirer()
 	end
 	end
-	return liste
 end
 -- données compressées (compo/comprime.py) : blocs [u32 longueur][LZMA]. nil si absentes ou illisibles
 local function decompresser(nom, souffler)
@@ -644,9 +662,31 @@ local function charger_compo(centre)
 	matrice:SetTranslation(origine)
 	local demi, bas, haut, demi_y = d.boite[1], d.boite[2], d.boite[3], d.boite[4]
 	print(string.format("[iker_compo] %d + %d + %d triangles", d.monde.n, d.geants.n, d.ciel.n))
-	return { sable = paquet_voile(d.sable, 520, 1), voile = paquet_voile(d.voile, 640, 2.3), monde = paquet(d.monde, 768, 2.5), roche = paquet(d.roche, 640, 2.3), pieces = d.pieces, geants = paquet(d.geants), vie = d.vie, ciel = paquet(sans_croissant(d.ciel)), dehors = { monde = paquet(d.dehors.monde, 768, 2.5), voile = paquet_voile(d.dehors.voile, 640, 2.3), sable = paquet_voile(d.dehors.sable, 520, 1) }, matrice = matrice, origine = origine,
+	local c = { sable = {}, voile = {}, monde = {}, roche = {}, geants = {}, ciel = {},
+		dehors = { monde = {}, voile = {}, sable = {} }, pieces = d.pieces, vie = d.vie, matrice = matrice, origine = origine,
 		mins = origine + Vector(-demi, -demi_y, bas), maxs = origine + Vector(demi, demi_y, haut),
 		brut = { d.monde, d.voile, d.sable, d.roche } }
+	local function proche(q) return q.p[1] * q.p[1] + q.p[2] * q.p[2] end
+	local ordre = {}                                     -- pièces dans l'ordre d'apparition, sans changer leur liste
+	for _, q in ipairs(c.pieces) do ordre[#ordre + 1] = q end
+	table.sort(ordre, function(a, b) return proche(a) < proche(b) end)
+	-- ordre d'apparition : le sol, la roche, le sable, puis les pièces ; le lointain en dernier
+	for _, q in ipairs(c.pieces) do q.pret = nil end
+	local function remplir(mats, piece)
+		CHARGE.montre = true
+		paquet(c.monde, mats.sol, d.monde, 768, 2.5)
+		paquet(c.roche, mats.roche, d.roche, 640, 2.3)
+		paquet_voile(c.sable, mats.sable, d.sable, 520, 1)
+		paquet_voile(c.voile, mats.voile, d.voile, 640, 2.3)
+		for _, q in ipairs(ordre) do piece(q) end
+		CHARGE.montre = false                            -- le lointain, hors de la boîte, sans attendre
+		paquet(c.geants, nil, d.geants)
+		paquet(c.dehors.monde, mats.sol, d.dehors.monde, 768, 2.5)
+		paquet_voile(c.dehors.voile, mats.voile, d.dehors.voile, 640, 2.3)
+		paquet_voile(c.dehors.sable, mats.sable, d.dehors.sable, 520, 1)
+		paquet(c.ciel, nil, sans_croissant(d.ciel))
+	end
+	return c, remplir
 end
 -- origine : position du repère de la liste ; sans elle (le ciel), tout est dessiné
 local function dessiner_liste(liste, origine)
@@ -705,7 +745,9 @@ local function dessiner_pieces(c, geants, base)
 	local oeil = EyePos()
 	for _, q in ipairs(c.pieces) do
 		if not geants or q.g == 1 then
-			local e = modele(q.m)
+			local e                                       -- pendant la préparation : pièce par pièce
+			if CHARGE.tache then e = q.pret and modeles[q.m] else e = modeles[q.m] or modele(q.m) end
+			if e then
 			if q.de ~= c then q.de, q.mat, q.monde = c, poser_piece(c, q), c.origine + Vector(q.p[1], q.p[2], q.p[3]) end
 			local place = IKER_TROU_PIECE and IKER_TROU_PIECE(c, q, q.mat)          -- le trou noir arrache, lointain compris
 			if place == nil then place = q.mat end
@@ -730,6 +772,7 @@ local function dessiner_pieces(c, geants, base)
 				render.OverrideBlend(false)
 			end
 			cam.PopModelMatrix()
+			end
 			end
 		end
 	end
@@ -765,18 +808,40 @@ end
 do
 -- prépare tout le décor AVANT de le montrer : composition, matériaux, puis chaque pièce une fois
 local function preparer(centre)
-	local c = charger_compo(centre)
+	local c, remplir = charger_compo(centre)
 	respirer()
-	for _, f in ipairs({ mat_sol, mat_voile, mat_sable, mat_roche, grain }) do f() respirer() end
-	local noms, vus = {}, {}
-	for _, q in ipairs(c.pieces) do
-		if not vus[q.m] then vus[q.m] = true noms[#noms + 1] = q.m end
-	end
-	for _, nom in ipairs(noms) do
-		modele(nom)
+	local mats = {}
+	for nom, f in pairs({ sol = mat_sol, voile = mat_voile, sable = mat_sable, roche = mat_roche, grain = grain }) do
+		mats[nom] = f()
 		respirer()
 	end
+	if IKER_LUNE_CHARGER then
+		IKER_LUNE_CHARGER(function() CHARGE.prochain = 0 coroutine.yield() end)   -- avant le premier dessin du ciel
+	end
 	compo_cache = c
+	remplir(mats, function(q)
+		if not modeles[q.m] then
+			local m = modele(q.m)
+			CHARGE.chauffer(m.m[1], m.mat)
+		end
+		q.pret = true
+		CHARGE.morceau()
+		respirer()
+	end)
+end
+-- appelée dans le rendu : les maillages construits depuis l'image précédente, dessinés très loin sous la carte
+function CHARGE.dessiner_chauffe()
+	local file_chauffe = CHARGE.chauffe
+	if #file_chauffe == 0 then return end
+	CHARGE.chauffe = {}
+	local loin = Matrix()
+	loin:SetTranslation(Vector(0, 0, -60000))
+	cam.PushModelMatrix(loin)
+	for _, e in ipairs(file_chauffe) do
+		render.SetMaterial(e.mat or matgris)
+		e.m:Draw()
+	end
+	cam.PopModelMatrix()
 end
 
 local function noter(texte)
@@ -793,6 +858,7 @@ local function avancer()
 	local pos = IKER_REPERE_POS and IKER_REPERE_POS()
 	if not pos or pos:DistToSqr(CHARGE.cible) >= 1 then
 		noter("préparation abandonnée : repère retiré ou déplacé")
+		compo_cache = nil
 		return finir()
 	end
 	CHARGE.images = CHARGE.images + 1
@@ -980,10 +1046,12 @@ local function dessiner_compo(centre)
 	local oeil = EyePos()
 	local dedans = oeil:WithinAABox(c.mins, c.maxs)
 	brouillard(false)
-	if meute_dedans then meute_dedans() end
-	if course_dedans then course_dedans() end
-	if cine_dedans then cine_dedans() end
-	if IKER_ECHO_DESSINER then IKER_ECHO_DESSINER() end
+	if not CHARGE.tache then                             -- meute et scènes : une fois le décor entier monté
+		if meute_dedans then meute_dedans() end
+		if course_dedans then course_dedans() end
+		if cine_dedans then cine_dedans() end
+		if IKER_ECHO_DESSINER then IKER_ECHO_DESSINER() end
+	end
 	if boite and dedans then infini(c, oeil) elseif cube then dessiner_cube(c) end
 end
 -- la scène vue à travers la dernière paroi de la grotte. base : matrice scène vers grotte ; oeil, regard : la caméra
@@ -1024,7 +1092,8 @@ function IKER_PORTE_DESSINER(base, oeil, regard, delta)
 end
 
 function IKER_MAT_ROCHE() return mat_sol() end
-function IKER_SCENE() return compo_cache, modele end
+-- les autres scripts n'ont la scène que complète : à moitié construite, le genjutsu partirait et gèlerait le jeu
+function IKER_SCENE() return not CHARGE.tache and compo_cache or nil, modele end
 -- redessine les pièces (falaises, croc, arbres, pierres) avec le matériau déjà posé par l'appelant
 function IKER_PIECES_DESSINER(avant_piece, base)
 	local c = compo_cache
@@ -1744,7 +1813,7 @@ do
 		end)
 	end
 	timer.Create("iker_precharge_attente", 2, 0, function()
-		if donnees_vie() then
+		if donnees_vie() and not CHARGE.tache then
 			timer.Remove("iker_precharge_attente")
 			precharger()
 		end
@@ -2221,6 +2290,7 @@ local function dessiner(prof, ciel)
 	render.FogMode(MATERIAL_FOG_NONE)
 	if kit then dessiner_kit(repere) return end
 	if crocg then dessiner_croc_geant(repere) return end
+	CHARGE.dessiner_chauffe()
 	if compo then dessiner_compo(repere) return end
 	dessiner_sol(repere)
 	for _, e in ipairs(maillages) do
@@ -2285,7 +2355,7 @@ timer.Create("iker_arbres_repere", 0.5, 0, function()
 		if garde and garde.pos:DistToSqr(pos) < 1 then compo_cache = garde.c end
 		repere = pos
 	elseif repere then
-		garde = { pos = repere, c = compo_cache }
+		garde = { pos = repere, c = not CHARGE.tache and compo_cache or nil }
 		repere, compo_cache, maillages = nil, nil, nil
 	end
 end)

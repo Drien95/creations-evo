@@ -23,17 +23,21 @@ local function matiere(nom, image)
 end
 
 local mats
-local function matieres()
+-- pause : rend la main entre deux images (dix PNG chargés d'un bloc gelaient le jeu une demi-seconde)
+local function matieres(pause)
 	if mats then return mats end
 	if not IKER_IMAGE then return nil end
-	mats = {}
+	local lus = {}
 	for cle, image in pairs({ nebuleuse = "iker_ciel_nebuleuse", vide = "iker_loup_vide", lueur = "iker_loup_lueur",
 		failles = "iker_loup_failles", eclair = "iker_loup_eclair", pupille = "iker_lune_pupille",
 		globe = "iker_peur_globe", anneau = "iker_peur_iris", lueur_oeil = "iker_peur_lueur", filets = "iker_peur_filets" }) do
-		mats[cle] = matiere("iker_ciel_" .. cle, image .. ".png")
+		lus[cle] = matiere("iker_ciel_" .. cle, image .. ".png")
+		if pause then pause() end
 	end
+	mats = lus
 	return mats
 end
+IKER_LUNE_CHARGER = matieres
 
 -- point du plan du loup : x vers la droite, y vers le haut, en unités de tête
 -- quand le trou noir s'ouvre, la tête entière est tordue en vrille vers lui
