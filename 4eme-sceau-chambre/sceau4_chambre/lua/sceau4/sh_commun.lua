@@ -86,6 +86,24 @@ hook.Add("FinishMove", "sceau4_boite", function(ply, mv)
 	end
 end)
 
+-- aucune marche de la chambre ne demande un saut (la plus haute fait 20 u). Posée dans SetupMove, des DEUX
+-- côtés : changée par le serveur seul, la prédiction du client garde 18 u et le joueur se voit flotter (14/12/2026).
+hook.Add("SetupMove", "sceau4_pas", function(ply)
+	local e = SCEAU4.etat
+	local ici = false
+	if e and e.pose and e.origine and ply:GetMoveType() ~= MOVETYPE_NOCLIP then
+		local a = ply:GetPos() - e.origine
+		ici = math.abs(a.x) < 4047 and math.abs(a.y) < 4146 and a.z > -200 and a.z < 2200
+	end
+	if ici then
+		if not ply.sceau4_pas then ply.sceau4_pas = ply:GetStepSize() end
+		if ply:GetStepSize() ~= 22 then ply:SetStepSize(22) end
+	elseif ply.sceau4_pas then
+		ply:SetStepSize(ply.sceau4_pas)
+		ply.sceau4_pas = nil
+	end
+end)
+
 local ENT = { Type = "anim", Base = "base_anim", PrintName = "Coques sceau 4", Spawnable = false, AdminOnly = true }
 ENT.PhysgunDisabled = true
 
@@ -150,6 +168,26 @@ else
 	end
 end
 scripted_ents.Register(ENT, CLASSE)
+
+-- diagnostic : collisions telles que CE realm les voit (sceau4_diag_sol en console, client et serveur)
+local function diagSol(p)
+	local n, sans = 0, 0
+	for _, e in ipairs(ents.FindByClass(CLASSE)) do
+		n = n + 1
+		if not IsValid(e:GetPhysicsObject()) then sans = sans + 1 end
+	end
+	local tr = util.TraceHull({ start = p:GetPos() + Vector(0, 0, 40), endpos = p:GetPos() - Vector(0, 0, 200),
+		mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72), filter = p, mask = MASK_PLAYERSOLID })
+	local o = SCEAU4.etat and SCEAU4.etat.origine or Vector()
+	return string.format("[sceau4] %s : %d coques, %d sans physique ; pieds z %.1f, sol trouvé z %.1f (%s), pas %d",
+		SERVER and "serveur" or "client", n, sans, p:GetPos().z - o.z, tr.HitPos.z - o.z,
+		IsValid(tr.Entity) and tr.Entity:GetClass() or "monde", p:GetStepSize())
+end
+if CLIENT then
+	concommand.Add("sceau4_diag_sol", function() print(diagSol(LocalPlayer())) end)
+else
+	concommand.Add("sceau4_diag_sol_sv", function(p) if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE, diagSol(p) .. "\n") end end)
+end
 
 local function intouchable(e)
 	if IsValid(e) and e:GetClass() == CLASSE then return false end

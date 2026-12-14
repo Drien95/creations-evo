@@ -465,12 +465,7 @@ local prochaineTraction = 0
 function SCEAU4.vie()
 	SCEAU4.portes()
 	SCEAU4.instances()
-	-- aucune marche de la chambre ne demande un saut (la plus haute fait 20 u)
-	for _, p in ipairs(player.GetAll()) do
-		local ici = SCEAU4.dedans(p:GetPos())
-		if ici and p:GetStepSize() < 22 then p.sceau4_pas = p:GetStepSize() p:SetStepSize(22)
-		elseif not ici and p.sceau4_pas then p:SetStepSize(p.sceau4_pas) p.sceau4_pas = nil end
-	end
+	-- hauteur de marche : posée dans le mouvement partagé (sh_commun.lua), jamais ici
 	local m = SCEAU4.etat.manif
 	if not m.traction or CurTime() < prochaineTraction then return end
 	prochaineTraction = CurTime() + 2.5
