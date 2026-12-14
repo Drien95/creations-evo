@@ -1029,6 +1029,9 @@ local meute_dedans, course_dedans
 local function dessiner_compo(centre)
 	local c = compo_cache
 	if not c then return CHARGE.demander(centre) end
+	-- vu du dehors, rien : ni décor ni cube gris (marge sous le plancher pour un joueur accroupi)
+	local oeil = EyePos()
+	if not oeil:WithinAABox(c.mins - Vector(0, 0, 80), c.maxs) then return end
 	brouillard(true)
 	render.SetMaterial(mat_sol())
 	local k = IKER_SOUFFLE and IKER_SOUFFLE() or 1       -- la mâchoire respire
@@ -1069,8 +1072,6 @@ local function dessiner_compo(centre)
 		cam.PushModelMatrix(c.matrice)
 	end
 	cam.PopModelMatrix()
-	local oeil = EyePos()
-	local dedans = oeil:WithinAABox(c.mins, c.maxs)
 	brouillard(false)
 	if not CHARGE.tache then                             -- meute et scènes : une fois le décor entier monté
 		if meute_dedans then meute_dedans() end
@@ -1078,7 +1079,7 @@ local function dessiner_compo(centre)
 		if cine_dedans then cine_dedans() end
 		if IKER_ECHO_DESSINER then IKER_ECHO_DESSINER() end
 	end
-	if boite and dedans then infini(c, oeil) elseif cube then dessiner_cube(c) end
+	if boite then infini(c, oeil) elseif cube then dessiner_cube(c) end
 end
 -- la scène vue à travers la dernière paroi de la grotte. base : matrice scène vers grotte ; oeil, regard : la caméra
 -- exprimée dans la scène, pour ne dessiner que ce qui se voit par la porte
@@ -1257,7 +1258,7 @@ local BOUFFEE = Material("particle/particle_smokegrenade")
 hook.Add("PostDrawTranslucentRenderables", "iker_pied", function(prof, ciel)
 	if IKER_GROTTE_ACTIVE then return end
 	local c = compo_cache
-	if prof or ciel or not pied or not compo or not c then return end
+	if prof or ciel or not pied or not compo or not c or not EyePos():WithinAABox(c.mins - Vector(0, 0, 80), c.maxs) then return end
 	if not c.croc_pied then
 		for _, q in ipairs(c.pieces) do
 			if q.m == "croc" then c.croc_pied = c.origine + Vector(q.p[1], q.p[2], q.p[3]) end
