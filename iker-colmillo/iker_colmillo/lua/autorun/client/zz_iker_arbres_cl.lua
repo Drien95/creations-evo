@@ -772,8 +772,7 @@ local function preparer(centre)
 	for _, q in ipairs(c.pieces) do
 		if not vus[q.m] then vus[q.m] = true noms[#noms + 1] = q.m end
 	end
-	for k, nom in ipairs(noms) do
-		CHARGE.pct = 70 + math.floor(30 * (k - 1) / #noms)
+	for _, nom in ipairs(noms) do
 		modele(nom)
 		respirer()
 	end
@@ -788,7 +787,6 @@ end
 local function finir()
 	CHARGE.tache = nil
 	hook.Remove("Think", "iker_charge")
-	hook.Remove("HUDPaint", "iker_charge")
 end
 
 local function avancer()
@@ -816,19 +814,13 @@ local function avancer()
 	end
 end
 
-local function annoncer()
-	draw.SimpleTextOutlined("Décor d'Iker : " .. CHARGE.pct .. " %", "DermaDefaultBold", ScrW() / 2, ScrH() - 90,
-		Color(220, 225, 240), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, color_black)
-end
-
 function CHARGE.demander(centre)
 	if CHARGE.tache and CHARGE.cible:DistToSqr(centre) < 1 then return end
 	CHARGE.cible, CHARGE.tache = centre, coroutine.create(preparer)
-	CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche, CHARGE.pct = SysTime(), 0, 0, 0, 0
+	CHARGE.depart, CHARGE.images, CHARGE.pire, CHARGE.tranche = SysTime(), 0, 0, 0
 		CHARGE.dernier = nil
 	noter("le décor se prépare, sans bloquer le jeu")
 	hook.Add("Think", "iker_charge", avancer)
-	hook.Add("HUDPaint", "iker_charge", annoncer)
 end
 end
 
