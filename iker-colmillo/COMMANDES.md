@@ -4,6 +4,16 @@ Tout passe par la console, rien par le chat. Le panneau regroupe les boutons : `
 Pour une touche : `bind <touche> iker_panneau`.
 En haut du panneau, une phrase dit quoi faire ; le bouton à presser est en vert.
 
+## Où coller (console, tout joueur)
+
+La boîte du décor fait la taille de la zone de build : il faut coller au centre. Debout sur place :
+
+| Commande | Effet |
+|---|---|
+| `iker_ou -11240 -11438 16054` | la première fois sur `hueco_mundo_v1` : centre x, centre y, plafond (retenus) |
+| `iker_ou` | dit si la boîte tient, l'écart au centre, les distances aux 4 murs, et pose une croix au centre |
+| `iker_ou 0` | retire la croix |
+
 ## Avant que les joueurs arrivent (console, admin)
 
 | Ordre | Commande | Effet |
