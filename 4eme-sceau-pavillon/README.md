@@ -7,8 +7,10 @@
 > | le dossier `sceau4b_pavillon/` | serveur de jeu, dans `garrysmod/addons/` |
 > | le **contenu** de `fastdl/` | à la racine du serveur web FastDL |
 >
+> | `dupe.txt` | dans `garrysmod/data/advdupe2/` de celui qui colle le build |
+>
 > `fastdl/` n'est que la copie compressée (`.bz2`) des textures, sons et données de l'addon, pour les joueurs.
-> Pas de `dupe.txt` : le décor se pose par commande (`sceau4b_poser ici`).
+> Le dupe ne contient que le **repère** (4 petites plaques) : le coller, figé, pose le décor à cet endroit.
 
 ## Contenu
 
@@ -16,6 +18,7 @@
 |---|---|---|
 | `sceau4b_pavillon/` | L'addon : décor (galerie, plateforme, bassin, lac, ciel), collisions par coques activées par rayon, ambiance, voix, TP d'arrivée, panneau du MJ (scripts `sh_`, `sv_`, `cl_`) | 47 Mo |
 | `fastdl/` | Les mêmes textures, sons (WAV 44,1 kHz) et données en `.bz2` | 23 Mo |
+| `dupe.txt` | Le repère du build (plaque 1x1 + 3 marques gravées « sceau4b-scene2 »), à coller figé avec Advanced Duplicator 2 | 0,5 Ko |
 | [`COMMANDES.md`](COMMANDES.md) | La page des commandes du maître de jeu | |
 
 ## Installer (staff)
@@ -29,7 +32,9 @@ Les scripts Lua n'ont rien à faire sur le FastDL, le serveur les envoie. L'addo
 
 ## Poser
 
-Debout au centre voulu : `sceau4b_poser ici` (MJ / admin). Retrait : `sceau4b_effacer` (deux fois en 10 s).
+Coller `dupe.txt` (figé, sans freeze manuel) au centre voulu : le script reconnaît le repère, pose le décor pièce par pièce
+(environ 26 s) autour de lui, et l'efface si on retire la plaque (annuler, nettoyer). Sinon, à la main : debout au centre voulu,
+`sceau4b_poser ici` (MJ / admin). Retrait : `sceau4b_effacer` (deux fois en 10 s).
 Ensuite : [les commandes](COMMANDES.md).
 
 ## Vérifié / non vérifié
