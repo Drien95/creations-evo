@@ -1,0 +1,7 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4b/portail_noir"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+}

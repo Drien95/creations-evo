@@ -1,0 +1,8 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "sceau4b/bois_laque"
+	"$model" "1"
+	"$nocull" "1"
+	"$vertexcolor" "1"
+	"$bumpmap" "sceau4b/bois_laque_n"
+}
