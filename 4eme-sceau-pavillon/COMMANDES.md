@@ -3,12 +3,13 @@
 Tout passe par la console, rien par le chat. Le panneau regroupe les boutons : `sceau4b_panel` (ouvre ou ferme).
 Pour une touche : `bind <touche> sceau4b_panel`.
 
-**Qui peut commander :** console du serveur, hôte, ou admin. Le serveur revalide chaque ordre.
+**Qui peut commander :** console du serveur, hôte, admin, ou un SteamID listé (un par ligne) dans `garrysmod/data/sceau4b_mj.txt`. Le serveur revalide chaque ordre.
 
 ## Mise en place
 
 | Commande | Effet |
 |---|---|
+| coller `dupe.txt` (AdvDupe2, figé) | pose le décor automatiquement sur le repère collé ; retirer la plaque l'efface |
 | `sceau4b_poser ici` | pose le décor, centre du bassin sous tes pieds (environ 26 s) |
 | `sceau4b_reposer` | repose au même endroit après une mise à jour |
 | `sceau4b_effacer` | retire tout le décor (retaper dans les 10 s pour confirmer) |

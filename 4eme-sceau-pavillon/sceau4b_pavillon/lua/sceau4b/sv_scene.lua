@@ -58,10 +58,21 @@ local function repond(p, texte)
 end
 SCEAU4B.repond = repond
 
--- console du serveur ou admin uniquement
+-- MJ : console, hôte, admin, ou SteamID listé (un par ligne) dans data/sceau4b_mj.txt (comme la scène 1)
+local function listeMJ(p)
+	for ligne in string.gmatch(file.Read("sceau4b_mj.txt", "DATA") or "", "[^\r\n]+") do
+		ligne = string.Trim(ligne)
+		if ligne == p:SteamID() or ligne == p:SteamID64() then return true end
+	end
+	return false
+end
+
+hook.Add("PlayerInitialSpawn", "sceau4b_mj", function(p)   -- le panneau client lit ce drapeau
+	timer.Simple(1, function() if IsValid(p) then p:SetNWBool("sceau4b_mj", listeMJ(p)) end end)
+end)
+
 function SCEAU4B.autorise(p)
-	if not IsValid(p) then return true end
-	if p:IsAdmin() or p:IsListenServerHost() then return true end
+	if not IsValid(p) or p:IsListenServerHost() or p:IsAdmin() or listeMJ(p) then return true end
 	p:PrintMessage(HUD_PRINTCONSOLE, "[sceau4b] réservé au MJ.\n")
 	return false
 end
@@ -164,6 +175,39 @@ concommand.Add("sceau4b_reposer", function(p)
 		if #ents.FindByClass(CLASSE) > 0 then return end
 		timer.Remove("sceau4b_repose")
 		poser(origine, p)
+	end)
+end)
+
+-- repère gravé (dupe.txt) : plaque 1x1 + 3 petites plaques aux écarts et couleurs uniques de « sceau4b-scene2 ».
+-- Coller le dupe pose le décor à cet endroit ; retirer la plaque (cleanup, undo) l'efface.
+local G = include("sceau4b/sh_gravure.lua")
+local PLAQUE_Z = 1.75   -- demi-épaisseur de la plaque 1x1 : le sol est 1,75 u sous son centre
+local MARQUES = {   -- gravure d'usine « sceau4b-scene2 » (scene2/jeu/repere.py)
+	{ modele = "models/hunter/plates/plate025x025.mdl", pos = Vector(-40.1, 51.2, 3.5), lacet = 81.8, couleur = { 92, 41, 36 } },
+	{ modele = "models/hunter/plates/plate025x025.mdl", pos = Vector(-54.5, -53.4, 3.5), lacet = 26.1, couleur = { 44, 164, 41 } },
+	{ modele = "models/hunter/plates/plate025x025.mdl", pos = Vector(79.7, 49.4, 3.5), lacet = 17.3, couleur = { 71, 17, 46 } },
+}
+function SCEAU4B.estAncre(e)
+	return IsValid(e) and e:EntIndex() > 0 and string.lower(e:GetModel() or "") == "models/hunter/plates/plate1x1.mdl"
+		and G.lire(e, MARQUES) >= 2
+end
+
+local function ancre()
+	for _, e in ipairs(ents.FindByClass("prop_physics")) do
+		if SCEAU4B.estAncre(e) then return e end
+	end
+end
+
+local function poserSurAncre(a)
+	poser(a:GetPos() - Vector(0, 0, PLAQUE_Z) + Vector(0, 0, SCEAU4B.ALT), nil)
+	a:CallOnRemove(CLASSE .. "_ancre", effacer)
+end
+
+hook.Add("OnEntityCreated", CLASSE .. "_collage", function(e)
+	if not IsValid(e) or e:GetClass() ~= "prop_physics" then return end
+	timer.Create(CLASSE .. "_ancre", 2, 1, function()
+		local a = ancre()
+		if a and not SCEAU4B.etat.pose then poserSurAncre(a) end
 	end)
 end)
 

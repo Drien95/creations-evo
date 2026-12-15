@@ -312,7 +312,7 @@ end
 
 local function ouvrir()
 	local p = LocalPlayer()
-	if not IsValid(p) or not (p:IsAdmin() or p:IsListenServerHost()) then
+	if not IsValid(p) or not (p:IsAdmin() or p:IsListenServerHost() or p:GetNWBool("sceau4b_mj")) then
 		return print("[sceau4b] panneau réservé au MJ.")
 	end
 	if IsValid(fenetre) then return fenetre:Remove() end

@@ -20,6 +20,6 @@ end)
 
 -- MJ : sceau4b_onde [x y force], coordonnées du décor
 concommand.Add("sceau4b_onde", function(p, _, args)
-	if IsValid(p) and not (p:IsAdmin() or p:IsListenServerHost()) then return end
+	if not SCEAU4B.autorise(p) then return end
 	SCEAU4B.onde(tonumber(args[1]) or 0, tonumber(args[2]) or 0, tonumber(args[3]) or 2)
 end)
